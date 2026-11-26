@@ -197,6 +197,41 @@ describe('segmented illustrations', () => {
     expect(t.scenes.prompts[key]?.negative).toBeUndefined()
   })
 
+  it('redraws with edited prompts while keeping the service, other request options and a fresh seed', async () => {
+    const t = setup()
+    t.image.configs.novelai.negative = 'lowres'
+    replies.push(JSON.stringify({ images: [img(1, 'door')] }))
+    vi.mocked(renderImage).mockClear()
+    await t.scenes.generate(t.game.state!, t.report)
+    const key = t.scenes.keysOf(t.base)[0]!
+    const original = vi.mocked(renderImage).mock.calls.at(-1)!
+    const characters = [{ prompt: 'edited character', x: 0.3, y: 0.5 }]
+    await t.scenes.redraw(t.game.state!, key, { positive: 'edited scene', negative: '', characters })
+    const next = vi.mocked(renderImage).mock.calls.at(-1)!
+    expect(next[0]).toBe(original[0])
+    expect(next[2]).toMatchObject({ prompt: 'edited scene', negative: '', characters, width: original[2].width, height: original[2].height })
+    expect(next[2].seed).toBeUndefined()
+    expect(t.scenes.prompts[key]).toMatchObject({ positive: 'edited scene', negative: '', characters })
+    expect(prompts).toHaveLength(1)
+  })
+
+  it('does not add the ComfyUI prefix twice to an edited prompt', async () => {
+    const t = setup()
+    t.image.service = 'comfyui'
+    t.image.preset().prefix = 'preset style'
+    replies.push(JSON.stringify({ images: [img(1, 'door')] }))
+    await t.scenes.generate(t.game.state!, t.report)
+    const key = t.scenes.keysOf(t.base)[0]!
+    const positive = t.scenes.prompts[key]!.positive!
+    expect(positive).toContain('preset style')
+    await t.scenes.redraw(t.game.state!, key, { positive, negative: '' })
+    const request = vi.mocked(renderImage).mock.calls.at(-1)![2]
+    expect(request.prompt).toBe(positive)
+    expect(request.comfy?.prefix).toBe('')
+    expect(request.negative).toBe('')
+    expect(t.scenes.prompts[key]!.positive).toBe(positive)
+  })
+
   it('redraws one image with the same plan and a new seed, without asking the AI again', async () => {
     const t = setup()
     replies.push(JSON.stringify({ images: [img(1, 'door')] }))

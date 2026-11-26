@@ -393,7 +393,7 @@ export const usePortraits = defineStore('portraits', () => {
   async function render(service: ImageServiceId, req: ImageRequest): Promise<ImageResult> {
     const image = useImageSettings()
     if (!image.ready(service)) throw new Error('插圖生成還沒設定好（⚙️ 設定 → 🎨 插圖生成）')
-    return renderImage(service, image.configs[service], { ...req, ...(service === 'comfyui' ? { comfy: image.preset() } : {}) })
+    return renderImage(service, image.configs[service], { ...req, ...(service === 'comfyui' ? { comfy: req.comfy ?? image.preset() } : {}) })
   }
 
   /** 生成的流程：記下工作狀態、可以取消、出錯時留下訊息 */

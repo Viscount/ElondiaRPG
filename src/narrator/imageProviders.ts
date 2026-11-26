@@ -268,7 +268,7 @@ async function comfyImage(cfg: ImageServiceConfig, req: ImageRequest): Promise<B
     if (req.init.mask) mask = await uploadComfyImage(server, req.init.mask, `elondia-${tag}-mask.png`, req.signal)
   }
   const prompt = buildWorkflow(preset, {
-    prompt: req.prompt, seed: req.seed ?? randomSeed(), ...(req.negative ? { negative: req.negative } : {}),
+    prompt: req.prompt, seed: req.seed ?? randomSeed(), ...(req.negative !== undefined ? { negative: req.negative } : {}),
     ...(req.width ? { width: req.width } : {}), ...(req.height ? { height: req.height } : {}),
     ...(image ? { image, denoise: req.init!.strength } : {}), ...(mask ? { mask } : {}),
   })

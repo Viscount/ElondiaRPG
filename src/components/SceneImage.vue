@@ -15,6 +15,11 @@ const job = computed(() => scenes.jobs[props.imageKey])
 const plan = computed(() => scenes.plans[props.imageKey])
 const prompts = computed(() => scenes.prompts[props.imageKey])
 const showPrompts = ref(false)
+const showRedraw = ref(false)
+const editedPositive = ref('')
+const editedNegative = ref('')
+const editedCharacters = ref<{ prompt: string; x: number; y: number }[]>([])
+const negativeRecorded = ref(false)
 /** 這則日誌正在整理分鏡或畫插圖：先不能重畫或刪除單張（整則的工作會換掉這些圖） */
 const logBusy = computed(() => {
   const j = scenes.jobs[props.imageKey.split('#')[0]!]
@@ -22,10 +27,22 @@ const logBusy = computed(() => {
 })
 const zoom = ref(false)
 
+function openRedraw() {
+  editedPositive.value = prompts.value?.positive ?? ''
+  negativeRecorded.value = typeof prompts.value?.negative === 'string'
+  editedNegative.value = prompts.value?.negative ?? ''
+  editedCharacters.value = (prompts.value?.characters ?? []).map((c) => ({ ...c }))
+  showRedraw.value = true
+}
 function redraw() {
-  if (!game.state) return
+  if (!game.state || !editedPositive.value.trim() || logBusy.value) return
+  showRedraw.value = false
   scenes.clearError(props.imageKey)
-  void scenes.redraw(game.state, props.imageKey)
+  void scenes.redraw(game.state, props.imageKey, {
+    positive: editedPositive.value,
+    ...(negativeRecorded.value || editedNegative.value ? { negative: editedNegative.value } : {}),
+    ...(prompts.value?.characters ? { characters: editedCharacters.value.map((c) => ({ ...c })) } : {}),
+  })
 }
 function remove() {
   if (confirm('刪除這張插圖？')) void scenes.remove(props.imageKey)
@@ -49,7 +66,7 @@ const RATING = { general: '一般', suggestive: '暗示', explicit: '成人' }
       <span v-if="plan" class="muted">{{ plan.characters.map((c) => c.name).join('、') || '沒有角色' }}・{{ RATING[plan.rating] }}</span>
       <span class="grow" />
       <button class="small ghost" @click="showPrompts = true">查看提示詞</button>
-      <button class="small ghost" :disabled="logBusy" :title="logBusy ? '這則日誌的插圖正在生成，完成後才能重畫' : '分鏡照舊，換一個種子重畫這一張'" @click="redraw"><GameIcon name="refresh" :size="13" /> 重畫這張</button>
+      <button class="small ghost" :disabled="logBusy" :title="logBusy ? '這則日誌的插圖正在生成，完成後才能重畫' : '分鏡照舊，換一個種子重畫這一張'" @click="openRedraw"><GameIcon name="refresh" :size="13" /> 重畫這張</button>
       <button class="small ghost" :disabled="logBusy" :title="logBusy ? '這則日誌的插圖正在生成，完成後才能刪除' : '刪除這張插圖'" aria-label="刪除插圖" @click="remove"><GameIcon name="trash" :size="13" /></button>
     </div>
     <AppDialog :open="showPrompts" title="插圖的提示詞" icon="image" width="720px" @close="showPrompts = false">
@@ -59,6 +76,16 @@ const RATING = { general: '一般', suggestive: '暗示', explicit: '成人' }
         <label>負向提示詞<textarea :value="prompts?.negative === null ? '此服務不支援負向提示詞。' : prompts?.negative === undefined ? '這張圖片沒有記錄當時的負向提示詞。' : prompts.negative || '（空）'" readonly rows="4" /></label>
         <p v-if="prompts?.note" class="small muted">{{ prompts.note }}</p>
       </div>
+    </AppDialog>
+    <AppDialog :open="showRedraw" title="編輯提示詞並重畫" icon="image" width="720px" @close="showRedraw = false">
+      <form class="prompt-view" @submit.prevent="redraw">
+        <label>正向提示詞<textarea v-model="editedPositive" required rows="7" /></label>
+        <label v-for="(character, i) in editedCharacters" :key="i">角色 {{ i + 1 }}（x: {{ character.x }}, y: {{ character.y }}）<textarea v-model="character.prompt" rows="3" /></label>
+        <label v-if="prompts?.negative !== null">負向提示詞<textarea v-model="editedNegative" :placeholder="negativeRecorded ? '' : '舊圖沒有記錄，留空使用目前設定'" rows="4" /></label>
+        <p v-else class="small muted">此服務不支援負向提示詞。</p>
+        <p v-if="prompts?.note" class="small muted">{{ prompts.note }}</p>
+        <div class="row"><span class="grow" /><button type="button" class="small" @click="showRedraw = false">取消</button><button type="submit" class="small primary" :disabled="!editedPositive.trim() || logBusy">確認重畫</button></div>
+      </form>
     </AppDialog>
     <div v-if="zoom" class="zoom" @click="zoom = false"><img :src="url" alt="日誌插圖" /></div>
   </div>

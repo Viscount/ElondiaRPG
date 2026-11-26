@@ -33,6 +33,12 @@ export interface SceneRecord extends PortraitRecord {
   girls?: boolean
 }
 
+export interface ScenePromptEdit {
+  positive: string
+  negative?: string
+  characters?: SceneCharacter[]
+}
+
 export interface SceneJob {
   stage: 'plan' | 'image' | 'error'
   error?: string
@@ -147,18 +153,21 @@ export const useScenes = defineStore('scenes', () => {
   }
 
   /** 畫一張、存起來 */
-  async function renderOne(state: GameState, key: string, service: ImageServiceId, plan: ScenePlan, spot: { after: number; anchor: string } | undefined, girls: boolean, signal: AbortSignal) {
+  async function renderOne(state: GameState, key: string, service: ImageServiceId, plan: ScenePlan, spot: { after: number; anchor: string } | undefined, girls: boolean, signal: AbortSignal, edit?: ScenePromptEdit) {
     const image = useImageSettings()
     const portraits = usePortraits()
     const tags = image.preprocessorFor(service)?.output === 'tags'
     const composed = composeScene(plan, service, tags, sceneMulti(service, image.configs[service].model), image.style)
     const references = await referencesFor(state, service, plan)
     // 有魔物娘登場時，負面提示詞補上血腥、屍體（分鏡不寫否定句）
-    const negative = girls ? [image.negativeFor(service), GIRL_SCENE_NEGATIVE].filter((x) => x?.trim()).join(', ') : undefined
-    const prompt = references.length
+    const negative = edit?.negative ?? (girls ? [image.negativeFor(service), GIRL_SCENE_NEGATIVE].filter((x) => x?.trim()).join(', ') : undefined)
+    const basePrompt = references.length
       ? `${composed.prompt}\n\nUse the reference images for the characters' faces, hair and outfits, in this order: ${plan.characters.map((c) => c.position).join(', ')}.`
       : composed.prompt
-    const request = { prompt, ...(negative ? { negative } : {}), ...(composed.characters ? { characters: composed.characters } : {}) }
+    const prompt = edit?.positive ?? basePrompt
+    const characters = edit?.characters ?? composed.characters
+    const comfy = service === 'comfyui' && edit ? { ...image.preset(), prefix: '' } : undefined
+    const request = { prompt, ...(negative !== undefined ? { negative } : {}), ...(characters ? { characters } : {}) }
     let positive = prompt
     let sentNegative: string | null = null
     let note: string | undefined
@@ -167,21 +176,21 @@ export const useScenes = defineStore('scenes', () => {
       const parameters = body.parameters as Record<string, unknown>
       sentNegative = typeof parameters.negative_prompt === 'string' ? parameters.negative_prompt : ''
     } else if (service === 'comfyui') {
-      const preset = image.preset()
+      const preset = comfy ?? image.preset()
       positive = fullPrompt(preset, prompt)
-      sentNegative = negative || preset.negative
+      sentNegative = negative ?? preset.negative
       if (preset.mode === 'custom') note = '自訂工作流程只有使用 %prompt% 或 %negative% 代號時才會送入對應提示詞；工作流程也可能包含其他固定文字。'
     } else if (!references.length) {
       const body = openAIBody(image.configs.openai, request)
       if (typeof body.prompt === 'string') positive = body.prompt
     }
     const out = await portraits.render(service, {
-      prompt, signal, ...image.sizeFor(service, true), ...(negative ? { negative } : {}),
-      ...(composed.characters ? { characters: composed.characters } : {}), ...(references.length ? { references } : {}),
+      prompt, signal, ...image.sizeFor(service, true), ...(negative !== undefined ? { negative } : {}),
+      ...(characters ? { characters } : {}), ...(references.length ? { references } : {}), ...(comfy ? { comfy } : {}),
     })
     const rec: SceneRecord = {
       blob: out.blob, prompt, service, plan,
-      sentPrompts: { positive, negative: sentNegative, ...(composed.characters ? { characters: composed.characters } : {}), ...(note ? { note } : {}) }, ...(spot ?? {}), ...(composed.characters ? { characters: composed.characters } : {}), ...(girls ? { girls } : {}),
+      sentPrompts: { positive, negative: sentNegative, ...(characters ? { characters } : {}), ...(note ? { note } : {}) }, ...(spot ?? {}), ...(characters ? { characters } : {}), ...(girls ? { girls } : {}),
       ...(out.seed !== undefined ? { seed: out.seed } : {}), from: 'generate', time: Date.now(),
     }
     await idbPut(key, rec)
@@ -283,7 +292,7 @@ export const useScenes = defineStore('scenes', () => {
   }
 
   /** 重畫這一張：分鏡照舊（不再請 AI 整理），換一個種子 */
-  async function redraw(state: GameState, key: string) {
+  async function redraw(state: GameState, key: string, edit?: ScenePromptEdit) {
     if (jobs.value[key] && jobs.value[key]!.stage !== 'error') return
     // 整則的插圖正在生成時不重畫單張（整則的工作會換掉這些圖）
     const base = key.split('#')[0]!
@@ -297,7 +306,7 @@ export const useScenes = defineStore('scenes', () => {
       const service = rec.service as ImageServiceId
       if (!useImageSettings().ready(service)) throw new Error('插圖生成還沒設定好（⚙️ 設定 → 🎨 插圖生成）')
       const spot = rec.after !== undefined && rec.anchor !== undefined ? { after: rec.after, anchor: rec.anchor } : undefined
-      await renderOne(state, key, service, rec.plan, spot, !!rec.girls, controller.signal)
+      await renderOne(state, key, service, rec.plan, spot, !!rec.girls, controller.signal, edit)
       delete jobs.value[key]
     } catch (e) {
       if (controller.signal.aborted) delete jobs.value[key]
