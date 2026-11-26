@@ -10,6 +10,8 @@ import { sceneKey, useScenes } from '@/stores/scenes'
 import { useSettings } from '@/stores/settings'
 import { renderImage } from '@/narrator/imageProviders'
 import { setMonsterGirl } from '@/engine/content'
+import { idbGet, idbPut } from '@/stores/portraits'
+import type { SceneRecord } from '@/stores/scenes'
 
 // fake-indexeddb 用 Node 的 structuredClone：改用 Node 的 Blob
 globalThis.Blob = NodeBlob as unknown as typeof Blob
@@ -170,6 +172,29 @@ describe('segmented illustrations', () => {
     } finally {
       setMonsterGirl('off')
     }
+  })
+
+  it('stores the actual prompts for each image and keeps the snapshot when settings change', async () => {
+    const t = setup()
+    t.image.configs.novelai.negative = 'lowres'
+    replies.push(JSON.stringify({ images: [img(1, 'door')] }))
+    await t.scenes.generate(t.game.state!, t.report)
+    const key = t.scenes.keysOf(t.base)[0]!
+    const saved = await idbGet<SceneRecord>(key)
+    expect(saved?.sentPrompts?.positive).toBe(vi.mocked(renderImage).mock.calls.at(-1)?.[2].prompt)
+    expect(saved?.sentPrompts?.negative).toBe('lowres')
+    t.image.configs.novelai.negative = 'different'
+    expect(t.scenes.prompts[key]?.negative).toBe('lowres')
+    await t.scenes.redraw(t.game.state!, key)
+    expect(t.scenes.prompts[key]?.negative).toBe('different')
+    const old = await idbGet<SceneRecord>(key)
+    delete old!.sentPrompts
+    await idbPut(key, old!)
+    // 匯入或切換局之後重新載入舊圖，不猜測當時的負面提示詞。
+    await t.scenes.scan(t.game.state!.seed + 1)
+    await t.scenes.scan(t.game.state!.seed)
+    expect(t.scenes.prompts[key]?.positive).toBe(old!.prompt)
+    expect(t.scenes.prompts[key]?.negative).toBeUndefined()
   })
 
   it('redraws one image with the same plan and a new seed, without asking the AI again', async () => {

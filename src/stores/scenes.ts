@@ -7,7 +7,8 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import type { GameState, Report } from '@/engine/types'
-import type { SceneCharacter } from '@/narrator/imageProviders'
+import { novelAIBody, openAIBody, type SceneCharacter } from '@/narrator/imageProviders'
+import { fullPrompt } from '@/narrator/comfy'
 import { anchorMatches, narrationParagraphs, paragraphAnchor } from '@/narrator/paragraphs'
 import {
   adultScene, autoSceneCount, composeScene, extractSceneJson, GIRL_SCENE_NEGATIVE, parseScenePlan, parseScenePlans, sceneCast, sceneHasGirls, sceneMulti, scenePrompt,
@@ -21,6 +22,8 @@ import type { ImageServiceId } from '@/narrator/imageInfo'
 
 export interface SceneRecord extends PortraitRecord {
   plan?: ScenePlan
+  /** 當次送出的提示詞快照；舊圖沒有此欄位 */
+  sentPrompts?: { positive: string; negative: string | null; characters?: SceneCharacter[]; note?: string }
   /** 分段插圖：插在第幾段之後（從 0 起算）與那一段開頭的字（paragraphAnchor）；以前的整則插圖沒有 */
   after?: number
   anchor?: string
@@ -54,6 +57,7 @@ export const useScenes = defineStore('scenes', () => {
   /** key → 圖片網址 */
   const urls = ref<Record<string, string>>({})
   const plans = ref<Record<string, ScenePlan | undefined>>({})
+  const prompts = ref<Record<string, { positive?: string; negative?: string | null; characters?: SceneCharacter[]; note?: string }>>({})
   /** key → 位置（分段插圖才有） */
   const spots = ref<Record<string, { after: number; anchor: string } | undefined>>({})
   /** 一則日誌的工作（key 是 sceneKey）與重畫單張（key 是那一張） */
@@ -67,10 +71,12 @@ export const useScenes = defineStore('scenes', () => {
     if (rec?.blob) {
       urls.value[key] = URL.createObjectURL(rec.blob)
       plans.value[key] = rec.plan
+      prompts.value[key] = rec.sentPrompts ?? { positive: rec.prompt, characters: rec.characters }
       spots.value[key] = rec.after !== undefined && rec.anchor !== undefined ? { after: rec.after, anchor: rec.anchor } : undefined
     } else {
       delete urls.value[key]
       delete plans.value[key]
+      delete prompts.value[key]
       delete spots.value[key]
     }
   }
@@ -152,12 +158,30 @@ export const useScenes = defineStore('scenes', () => {
     const prompt = references.length
       ? `${composed.prompt}\n\nUse the reference images for the characters' faces, hair and outfits, in this order: ${plan.characters.map((c) => c.position).join(', ')}.`
       : composed.prompt
+    const request = { prompt, ...(negative ? { negative } : {}), ...(composed.characters ? { characters: composed.characters } : {}) }
+    let positive = prompt
+    let sentNegative: string | null = null
+    let note: string | undefined
+    if (service === 'novelai') {
+      const body = novelAIBody(image.configs.novelai, request)
+      const parameters = body.parameters as Record<string, unknown>
+      sentNegative = typeof parameters.negative_prompt === 'string' ? parameters.negative_prompt : ''
+    } else if (service === 'comfyui') {
+      const preset = image.preset()
+      positive = fullPrompt(preset, prompt)
+      sentNegative = negative || preset.negative
+      if (preset.mode === 'custom') note = '自訂工作流程只有使用 %prompt% 或 %negative% 代號時才會送入對應提示詞；工作流程也可能包含其他固定文字。'
+    } else if (!references.length) {
+      const body = openAIBody(image.configs.openai, request)
+      if (typeof body.prompt === 'string') positive = body.prompt
+    }
     const out = await portraits.render(service, {
       prompt, signal, ...image.sizeFor(service, true), ...(negative ? { negative } : {}),
       ...(composed.characters ? { characters: composed.characters } : {}), ...(references.length ? { references } : {}),
     })
     const rec: SceneRecord = {
-      blob: out.blob, prompt, service, plan, ...(spot ?? {}), ...(composed.characters ? { characters: composed.characters } : {}), ...(girls ? { girls } : {}),
+      blob: out.blob, prompt, service, plan,
+      sentPrompts: { positive, negative: sentNegative, ...(composed.characters ? { characters: composed.characters } : {}), ...(note ? { note } : {}) }, ...(spot ?? {}), ...(composed.characters ? { characters: composed.characters } : {}), ...(girls ? { girls } : {}),
       ...(out.seed !== undefined ? { seed: out.seed } : {}), from: 'generate', time: Date.now(),
     }
     await idbPut(key, rec)
@@ -328,5 +352,5 @@ export const useScenes = defineStore('scenes', () => {
     await generate(state, report, { after: [...keep.keys(), last], ...(from !== undefined ? { from } : {}) })
   }
 
-  return { urls, plans, spots, jobs, busy, scan, keysOf, layout, validSpots, generate, redraw, auto, autoContinued, remove, cancel, clearError }
+  return { urls, plans, prompts, spots, jobs, busy, scan, keysOf, layout, validSpots, generate, redraw, auto, autoContinued, remove, cancel, clearError }
 })
