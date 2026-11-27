@@ -117,6 +117,18 @@ const paragraphs = computed(() => {
   return list.length ? list : ['']
 })
 const showStory = computed(() => !!narration.value && (settings.aiNarration || !!narration.value.manual || props.report.check?.source === 'ai'))
+const editing = ref(false)
+const editText = ref('')
+function openEdit() {
+  if (!narration.value || narration.value.status !== 'done') return
+  editText.value = narration.value.text
+  editing.value = true
+  continuing.value = false
+  directing.value = false
+}
+function saveEdit() {
+  if (game.editNarration(props.report.report_id, editText.value)) editing.value = false
+}
 // 續寫：只有最新一則有經過的日誌、模型來源設好時才有按鈕；按了先問想多寫什麼（可以不填）
 const canContinue = computed(() => showStory.value && narration.value?.status === 'done' && settings.ready(settings.narrationFeature(props.report)) && !game.continueBlock(props.report))
 const continuing = ref(false)
@@ -283,7 +295,7 @@ async function copyPrompt() {
       </div>
     </details>
 
-    <div v-if="showStory && narration" class="story story-paper">
+    <div v-if="showStory && narration && !editing" class="story story-paper">
       <div class="narration" data-no-convert>
         <template v-for="(para, i) in paragraphs" :key="i">
           <p>{{ para }}<span v-if="narration.status === 'streaming' && i === paragraphs.length - 1" class="cursor">▌</span></p>
@@ -331,12 +343,13 @@ async function copyPrompt() {
     </div>
 
     <!-- 寫出經過、生成插圖：放在日誌底下（讀完正文不用捲回最上面），插圖也掛在這下面 -->
-    <div class="tools">
+    <div v-if="!editing" class="tools">
       <button
         v-if="settings.ready('narration') && narration?.status !== 'streaming'" class="small ghost tool"
         :title="showStory ? '重新寫出經過（用「敘事正文」的模型）' : '寫出經過（用「敘事正文」的模型）'" :aria-label="showStory ? '重新寫出經過' : '寫出經過'"
         @click="game.narrate(report, { manual: !settings.aiNarration })"
       ><GameIcon name="edit" :size="15" /></button>
+      <button v-if="showStory && narration?.status === 'done' && narration.text.trim()" class="small ghost tool" aria-label="手動編輯經過" title="手動編輯經過" @click="openEdit"><GameIcon name="hand" :size="15" /></button>
       <button
         v-if="settings.ready('narration') && narration?.status !== 'streaming'" class="small ghost tool" :class="{ active: directing }"
         aria-label="玩家的行動與要求" title="玩家的行動與要求：改寫這次的玩家行動、補上想要的寫法，再整段重寫（只是文字，不擲骰、不改結果）"
@@ -363,6 +376,16 @@ async function copyPrompt() {
         @click="splitOpen = true"
       ><GameIcon name="sliders" :size="15" /></button>
     </div>
+    <form v-if="editing" class="continue small" @submit.prevent="saveEdit">
+      <label>編輯經過
+        <textarea v-model="editText" rows="12" required aria-label="編輯經過" />
+      </label>
+      <div class="row">
+        <button type="submit" class="small primary" :disabled="!editText.trim()">儲存</button>
+        <button type="button" class="small ghost" @click="editing = false">取消</button>
+        <span class="muted">只修改正文；事件結果、記憶和已記錄的性經歷不會自動改變。插圖可能與修改後的段落不符。</span>
+      </div>
+    </form>
     <form v-if="directing" class="continue small" @submit.prevent="startDirect">
       <label>玩家的行動與要求（這次寫經過時當成玩家的行動；可以不填）
         <textarea v-model="directText" rows="3" maxlength="600" placeholder="例如：我壓低聲音問她昨晚去了哪裡；多寫她的表情，場景改在雨中" />

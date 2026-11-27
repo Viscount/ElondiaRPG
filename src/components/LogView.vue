@@ -64,6 +64,15 @@ const archive = computed(() => (game.state?.logArchive ?? []).filter((e) => !(hi
 const showArchive = ref(false)
 const archiveShown = ref(PAGE)
 const archived = computed(() => archive.value.slice(-archiveShown.value))
+const editingArchive = ref<string | null>(null)
+const archiveText = ref('')
+function editArchive(id: string, story: string) {
+  editingArchive.value = id
+  archiveText.value = story
+}
+function saveArchive(id: string) {
+  if (game.editNarration(id, archiveText.value)) editingArchive.value = null
+}
 
 const all = computed(() => (game.state?.reports ?? []).filter((r: Report) => !(hideTrade.value && r.kind === 'trade')))
 const reports = computed(() => all.value.slice(-shown.value))
@@ -132,7 +141,16 @@ onMounted(() => toBottom(true))
           <article v-for="e in archived" :key="e.id" class="archived small">
             <div class="muted">{{ formatTime(e.time) }}<template v-if="e.scene">・{{ e.scene }}</template><template v-if="e.tokens">・{{ formatTokens(e.tokens) }} tokens</template></div>
             <div>{{ e.summary }}</div>
-            <details v-if="e.story"><summary class="muted">經過</summary><p class="story">{{ e.story }}</p></details>
+            <details v-if="e.story"><summary class="muted">經過</summary>
+              <template v-if="editingArchive === e.id">
+                <form class="archive-edit" @submit.prevent="saveArchive(e.id)">
+                  <label>編輯經過<textarea v-model="archiveText" rows="10" required aria-label="編輯封存經過" /></label>
+                  <div class="row"><button type="submit" class="small primary" :disabled="!archiveText.trim()">儲存</button><button type="button" class="small ghost" @click="editingArchive = null">取消</button></div>
+                  <span class="muted">只修改正文，不會改變事件結果與記憶。</span>
+                </form>
+              </template>
+              <template v-else><p class="story">{{ e.story }}</p><button class="small ghost" @click="editArchive(e.id, e.story)">手動編輯經過</button></template>
+            </details>
           </article>
           <button class="small more" @click="showArchive = false">收起封存的紀錄</button>
         </template>
@@ -174,6 +192,8 @@ onMounted(() => toBottom(true))
 .more { align-self: center; margin-bottom: 10px; }
 .archived { display: grid; gap: 2px; padding: 6px 8px; margin-bottom: 6px; border-left: 2px solid var(--border); }
 .archived .story { white-space: pre-wrap; margin: 4px 0 0; }
+.archive-edit, .archive-edit label { display: grid; gap: 6px; }
+.archive-edit textarea { width: 100%; resize: vertical; font: inherit; }
 .empty { text-align: center; margin-top: 40px; }
 /* 手機：標題、AI 開關、隱藏交易排成一排 */
 @media (max-width: 720px) {
