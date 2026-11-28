@@ -236,6 +236,8 @@ export interface Report {
   stowed?: string[]
   /** 這則日誌記下的性經歷（每個人一行，日誌卡用粉紅色顯示；重新記錄時換掉；沒有需要記的是空陣列） */
   sex_log?: string[]
+  /** 性經歷最近一次套用的 JSON（舊日誌沒有保存） */
+  sex_record_json?: { records: unknown[] }
 }
 
 // ---- 遊戲狀態 ----

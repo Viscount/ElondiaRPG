@@ -614,6 +614,28 @@ export const useGame = defineStore('game', () => {
   // ---- 性經歷（成人向，sexRecord.ts）：親密場景之後另外請 AI 記下 ----
   const recordingSex = ref(new Set<string>())
 
+  /** 套用 AI 或手動編輯的 JSON；先驗證，再撤銷舊帳本。 */
+  function applySexRecord(report: Report, raw: unknown) {
+    const s = state.value
+    if (!s || !s.reports.includes(report) || recordingSex.value.has(report.report_id)) throw new Error('日誌已不存在或正在記錄')
+    if (!raw || typeof raw !== 'object' || !Array.isArray((raw as { records?: unknown }).records)) throw new Error('JSON 必須是包含 records 陣列的物件')
+    const rerecord = sexRecord.sexLogged(s, report.report_id)
+    if (rerecord && !sexRecord.canRerecord(s, report.report_id)) throw new Error('這則舊日誌沒有可撤銷的帳本')
+    const records = (raw as { records: unknown[] }).records
+    const touched = new Set(rerecord ? sexRecord.undoSexRecord(s, report.report_id) : [])
+    const updated = sexRecord.applySexUpdates(s, records, { report, candidates: sexRecord.sexCandidates(s, report), ...(rerecord ? { noConceive: true } : {}) })
+    if (rerecord) for (const id of sexRecord.reclaimFirst(s, report.report_id)) touched.add(id)
+    sexRecord.markSexLogged(s, report.report_id, useSettings().logKeepLimit())
+    report.sex_record_json = JSON.parse(JSON.stringify(raw))
+    for (const id of [report.report_id, ...touched]) {
+      const target = s.reports.find((r) => r.report_id === id)
+      if (target && s.sexLedger?.[id]) target.sex_log = sexRecord.sexRecordLines(s, s.sexLedger[id]!)
+    }
+    save()
+    if (updated.length) flash(sexRecord.sexRecordToast(s, s.sexLedger?.[report.report_id] ?? [], rerecord), 5000)
+    else flash(rerecord ? '📒 重新記錄：這段經過沒有需要記下的性經歷（已拿掉這則之前的記錄）' : '📒 這段經過沒有需要記下的性經歷')
+  }
+
   /**
    * 請「性經歷記錄」的模型讀這則親密場景（報告與寫好的經過），記下誰和誰做了什麼。
    * 自動：設定開啟、來源設定好、這則還沒記過時才送；manual：玩家在日誌上按的（不看開關，記過的不再記）
@@ -648,6 +670,7 @@ export const useGame = defineStore('game', () => {
       alive()
       const raw = extractJson(await completeText(src.provider, src.config, prompt, controller.signal, (u) => addUsage(report.report_id, u, originOf('sexlog', src)), alive, alive)) as { records?: unknown }
       clearTimeout(idle)
+      if (!raw || !Array.isArray(raw.records)) throw new Error('AI 回傳的 JSON 缺少 records 陣列')
       // 等 AI 的時候讀了別的檔、或回退掉這則日誌：不要寫進去
       if (state.value !== s || !s.reports.some((r) => r.report_id === report.report_id)) return
       if (rerecord ? !sexRecord.canRerecord(s, report.report_id) : sexRecord.sexLogged(s, report.report_id)) return
@@ -655,6 +678,7 @@ export const useGame = defineStore('game', () => {
       // 其他日誌也有的經驗（處子、記住的對象）不扣，改算在那則；那幾則的粉紅色記錄跟著換
       const touched = new Set(rerecord ? sexRecord.undoSexRecord(s, report.report_id) : [])
       const updated = sexRecord.applySexUpdates(s, raw.records, { report, candidates: built.candidates, ...(rerecord ? { noConceive: true } : {}) })
+      report.sex_record_json = JSON.parse(JSON.stringify(raw))
       if (rerecord) for (const id of sexRecord.reclaimFirst(s, report.report_id)) touched.add(id)
       sexRecord.markSexLogged(s, report.report_id, settings.logKeepLimit())
       // 記在日誌上（日誌卡的粉紅色記錄；重新記錄時換掉）
@@ -1769,7 +1793,7 @@ export const useGame = defineStore('game', () => {
     setNpcPairs: (id: string, on: boolean) => run((s) => npcLife.setPairs(s, id, on)),
     polishNews,
     // 性經歷（sexRecord.ts）：手動請 AI 記下、玩家修改
-    recordSex, recordingSex, editSexRecord,
+    recordSex, recordingSex, editSexRecord, applySexRecord,
     goOutskirts: () => run((s) => grid.goOutskirts(s) ?? encounters.checkHostiles(s), { onMap: true }),
     returnToTown: () => run(grid.returnToTown, { onMap: true }),
     // 房子（homes.ts）

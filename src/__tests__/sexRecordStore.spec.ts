@@ -212,6 +212,28 @@ describe('record sex after an intimate scene', () => {
     expect(providers.completeText).not.toHaveBeenCalled()
   })
 
+  it('saves the AI JSON and applies edited records as a replacement without another AI call', async () => {
+    const { g, providers } = await setup()
+    const { sexRecordOf } = await import('@/engine/sexRecord')
+    const r = scene(g.state!)
+    reply = '{"records":[{"id":"pc","sex":1,"with":[{"name":"莉娜"}],"summary":"第一夜"}]}'
+    await g.recordSex(r, '……', { manual: true })
+    const saved = g.state!.reports.find((x) => x.report_id === r.report_id)!
+    expect(saved.sex_record_json).toEqual(JSON.parse(reply))
+    expect(() => g.applySexRecord(saved, { records: null })).toThrow()
+    expect(sexRecordOf(g.state!, 'pc').times).toBe(1)
+    const edited = { records: [{ id: 'pc', sex: 3, with: [{ name: '莉娜' }], summary: '修正' }] }
+    g.applySexRecord(saved, edited)
+    expect(sexRecordOf(g.state!, 'pc').times).toBe(3)
+    expect(saved.sex_record_json).toEqual(edited)
+    expect(saved.sex_log?.[0]).toContain('性交 3 次')
+    expect(providers.completeText).toHaveBeenCalledTimes(1)
+    reply = '{"error":"bad"}'
+    await g.recordSex(saved, '……', { manual: true, rerecord: true })
+    expect(sexRecordOf(g.state!, 'pc').times).toBe(3)
+    expect(saved.sex_record_json).toEqual(edited)
+  })
+
   it('re-recording an earlier log keeps what a later log also had: still not a virgin, partner still known, first time moves and comes back', async () => {
     const { g } = await setup()
     const { sexRecordOf } = await import('@/engine/sexRecord')

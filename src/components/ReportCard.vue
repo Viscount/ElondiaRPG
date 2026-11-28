@@ -21,6 +21,7 @@ import { sceneKey, useScenes } from '@/stores/scenes'
 import { attrName, skillName } from '@/engine/data'
 import SceneImage from './SceneImage.vue'
 import SceneSplitDialog from './SceneSplitDialog.vue'
+import AppDialog from './AppDialog.vue'
 import SceneStatus from './SceneStatus.vue'
 import GameIcon from './ui/GameIcon.vue'
 import type { IconName } from './ui/iconPaths'
@@ -41,6 +42,22 @@ function onSexRecord() {
 }
 const intimate = computed(() => intimateReport(props.report))
 const recordingSex = computed(() => game.recordingSex.has(props.report.report_id))
+const editSexOpen = ref(false)
+const editSexJson = ref('')
+const editSexError = ref('')
+function openSexEditor() {
+  editSexJson.value = JSON.stringify(props.report.sex_record_json ?? { records: [] }, null, 2)
+  editSexError.value = ''
+  editSexOpen.value = true
+}
+function executeSexEditor() {
+  try {
+    game.applySexRecord(props.report, JSON.parse(editSexJson.value))
+    editSexOpen.value = false
+  } catch (e) {
+    editSexError.value = e instanceof Error ? e.message : String(e)
+  }
+}
 // 記錄中不設 disabled（有些瀏覽器停用的按鈕不顯示滑過的說明），改成閃動、按了不重送
 const sexTitle = computed(() => recordingSex.value
   ? '正在記下性經歷…（等「性經歷記錄」的模型回應；太久沒回應會依「AI 判定逾時」放棄，之後可以再按）'
@@ -360,6 +377,7 @@ async function copyPrompt() {
         :aria-disabled="recordingSex" :aria-label="recordingSex ? '正在記下性經歷…' : logged ? '重新記錄性經歷' : '記下性經歷'" :title="sexTitle"
         @click="onSexRecord"
       ><GameIcon name="heart" :size="15" /></button>
+      <button v-if="settings.sexRecords && rerecordable" class="small ghost tool" :disabled="recordingSex || narration?.status === 'streaming'" aria-label="手動編輯性經歷記錄" title="手動編輯性經歷記錄 JSON" @click="openSexEditor"><GameIcon name="hand" :size="15" /></button>
       <button
         v-if="canContinue" class="small ghost tool" :class="{ active: continuing }" aria-label="續寫"
         title="續寫：接著這段經過往下寫，把這一幕寫得更完整（只是文字，不擲骰、不改結果、不過時間）"
@@ -410,6 +428,13 @@ async function copyPrompt() {
       <SceneImage v-for="t in sceneLayout.tail" :key="t.key" :image-key="t.key" :stale="t.stale" />
       <SceneStatus :scene-key="scene" />
       <SceneSplitDialog :open="splitOpen" :paragraphs="storyParagraphs" :existing="splitExisting" @close="splitOpen = false" @draw="splitDraw" />
+      <AppDialog :open="editSexOpen" title="手動編輯性經歷記錄" icon="heart" width="760px" @close="editSexOpen = false">
+        <p class="small muted">編輯最近一次套用的記錄 JSON，執行後取代這則日誌的記錄；受孕不會重擲。只會記錄這則日誌的候選角色。</p>
+        <p v-if="!report.sex_record_json" class="small">這則舊日誌沒有保存 AI 的原始 JSON，下面是空白範本，請自行填入。</p>
+        <textarea v-model="editSexJson" class="sex-json" aria-label="性經歷記錄 JSON" spellcheck="false" />
+        <p v-if="editSexError" role="alert" class="sex-json-error">{{ editSexError }}</p>
+        <div class="sex-json-actions"><button class="small" @click="editSexOpen = false">取消</button><button class="small primary" :disabled="recordingSex" @click="executeSexEditor">執行</button></div>
+      </AppDialog>
     </template>
 
     <pre v-if="showRaw" class="raw small">{{ JSON.stringify(report, null, 2) }}</pre>
@@ -425,6 +450,9 @@ async function copyPrompt() {
 </template>
 
 <style scoped>
+.sex-json { width: 100%; min-height: 45vh; box-sizing: border-box; font-family: monospace; white-space: pre; }
+.sex-json-error { color: var(--danger, #c44); }
+.sex-json-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 .report { position: relative; padding: 12px 14px 10px 18px; margin-bottom: 14px; background: #00000040; border: 1px solid #ffffff0d; border-radius: 3px; --kind: var(--accent); }
 .report::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--kind); box-shadow: 0 0 8px var(--kind); opacity: 0.85; }
 .report.travel { --kind: #8fb3a3; } .report.combat { --kind: #c8483a; } .report.social { --kind: #d79ac0; }
