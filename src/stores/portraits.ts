@@ -19,6 +19,7 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import { cleanPreprocessed, portraitPrompt, portraitSubject, preprocessPrompt, type ImageServiceId } from '@/narrator/imageInfo'
+import { appendPrompt } from '@/narrator/mossLayout'
 import { renderImage, type ImageInit, type ImageRequest, type ImageResult } from '@/narrator/imageProviders'
 import { fitImage } from '@/narrator/imageUtils'
 import type { GameState } from '@/engine/types'
@@ -384,7 +385,7 @@ export const usePortraits = defineStore('portraits', () => {
     const { completeText } = await import('@/narrator/providers')
     const text = await completeText(src.provider, src.config, preprocessPrompt(semantic, pre.instructions), signal, collector.onUsage)
     collector.flush(usageKey)
-    const out = cleanPreprocessed(text, pre.output)
+    const out = cleanPreprocessed(text, pre.output, semantic)
     if (!out) throw new Error(`模型沒有回傳預處理的結果（${pre.name}）`)
     return out
   }
@@ -501,9 +502,9 @@ export const usePortraits = defineStore('portraits', () => {
         semantic = `${rec?.semantic ?? describe(state, id)}\nChange in this version (must be reflected): ${change}`
         step({ stage: 'tags', semantic })
         prompt = await preprocess(semantic, service, signal)
-        if (p?.add) prompt = `${prompt}, ${p.add}`
+        prompt = appendPrompt(prompt, p?.add)
         step({ stage: 'image', tags: prompt })
-      } else prompt = [rec?.prompt ?? describe(state, id), p?.add, change].filter(Boolean).join(', ')
+      } else prompt = appendPrompt(rec?.prompt ?? describe(state, id), p?.add, change)
       const strength = change ? TWEAK_TEXT_STRENGTH : p?.strength ?? 0.4
       const negative = p?.negative ? [image.negativeFor(service), p.negative].filter(Boolean).join(', ') : undefined
       const out = await render(service, { prompt, signal, init: await initFrom(base, service, strength), ...(negative ? { negative } : {}) })
