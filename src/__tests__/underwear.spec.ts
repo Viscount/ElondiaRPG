@@ -5,7 +5,7 @@ import { forcedGearPool } from '@/engine/forcedGear'
 import { gearRules, gearStats, UNDERWEAR_SLOTS } from '@/engine/gear'
 import { Rng } from '@/engine/rng'
 import { newGame } from '@/engine/state'
-import { portraitComposition, portraitPrompt, portraitSubject, DEFAULT_PORTRAIT_TEMPLATE, DEFAULT_STYLE, LEGACY_PORTRAIT_TEMPLATES } from '@/narrator/imageInfo'
+import { BUILTIN_PREPROCESSORS, CAMERA_FIRST_RULES, portraitComposition, portraitPrompt, portraitSubject, DEFAULT_PORTRAIT_TEMPLATE, DEFAULT_STYLE, LEGACY_PORTRAIT_TEMPLATES } from '@/narrator/imageInfo'
 import { addTattoo, tattooFromTemplate } from '@/engine/tattoos'
 import type { NpcDef } from '@/engine/data'
 
@@ -66,5 +66,21 @@ describe('portrait composition', () => {
     expect(prompt).toContain('（穿在裡面）')
     // 舊的預設模板（寫死 upper body）也會換
     expect(portraitPrompt(subject, LEGACY_PORTRAIT_TEMPLATES[0]!, DEFAULT_STYLE)).toContain('Composition: full body')
+  })
+
+  it('leaves back-side tattoos out of the composition and marks them for the preprocessor', () => {
+    // 面向觀眾的形象圖看不到臀部、背部：不為它們拉遠構圖（以前臀部的刺青會被硬塞到小腹上）
+    expect(portraitComposition(['hips'], [])).toBe('upper body')
+    expect(portraitComposition(['back', 'hips'], [])).toBe('upper body')
+    const state = newGame({ name: '莉婭', race: 'human', classId: 'fighter', seed: 1, body: 'fem' })
+    const pc = state.party[0]!
+    addTattoo(pc, tattooFromTemplate('butterfly', pc, 'hips'), state.time)
+    const prompt = portraitPrompt(portraitSubject(state, pc.id)!, DEFAULT_PORTRAIT_TEMPLATE, DEFAULT_STYLE)
+    expect(prompt).toContain('臀部（身體背面）：蝴蝶')
+  })
+
+  it('tells every built-in preprocessor to decide the camera before the details', () => {
+    for (const p of BUILTIN_PREPROCESSORS) expect(p.instructions, p.id).toContain(CAMERA_FIRST_RULES)
+    expect(BUILTIN_PREPROCESSORS.some((p) => /畫得到/.test(p.instructions))).toBe(false)
   })
 })

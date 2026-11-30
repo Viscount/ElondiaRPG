@@ -132,5 +132,9 @@ describe('MOSS layout plans', () => {
     expect(p.system).toContain(MOSS_WRITING_RULES)
     // 一般的寫法不要框
     expect(scenePrompt(state, report, cast, { multi: false }).system).not.toContain('"x": [左, 右]')
+    // 先鏡頭、再人體、最後才依鏡頭篩素材（每一種寫法都要）
+    const { CAMERA_FIRST_RULES } = await import('@/narrator/imageInfo')
+    expect(p.system).toContain(CAMERA_FIRST_RULES)
+    expect(scenePrompt(state, report, cast, { multi: false }).system).toContain(CAMERA_FIRST_RULES)
   })
 })
