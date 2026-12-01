@@ -43,3 +43,6 @@ wiki-out
 
 # Python 快取（worldgen 的工具互相 import 時產生）
 __pycache__/
+
+# 本機生成的世界
+/worldgen/worlds/
