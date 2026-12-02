@@ -2,7 +2,7 @@
 // 檢查兩種地方：其他內容（任務、固定 NPC、物品……），以及目前載入的存檔。
 // 其他存檔要等讀檔時才知道；讀檔時的清理見 state.ts 的 migrate。
 
-import { itemRules, landmarks, npcs as namedNpcs, perkRules, shopRules, specialMaps, stories, type StoryDef, type StoryOutcome } from './data'
+import { abilities, itemRules, landmarks, npcs as namedNpcs, perkRules, shopRules, specialMaps, stories, type StoryDef, type StoryOutcome } from './data'
 import type { RewardEffect } from './effects'
 import { gearSpecOf } from './gear'
 import { furnitureIn } from './homes'
@@ -92,6 +92,7 @@ export function gearUsage(kind: 'base' | 'material', id: string, state?: GameSta
   const uses = (spec: Pick<GearSpec, 'base' | 'material'> | undefined) => !!spec && (kind === 'base' ? spec.base === id : spec.material === id)
   const out: string[] = []
   // 玩家建立或修改過的物品（自動產生的制式裝備會跟著消失，不算）
+  if (kind === 'base') for (const a of Object.values(abilities)) if (a.requires_offhand === id) out.push(`能力「${a.name}」的副手需求`)
   for (const i of itemRules.items) {
     if (customItems.includes(i.name) && uses(i.gear)) out.push(`物品「${i.name}」`)
     if (kind === 'material' && i.forge?.materials.includes(id)) out.push(`物品「${i.name}」的打造材料`)

@@ -93,6 +93,8 @@ export interface Combatant {
   slotMax: number[]
   abilities: string[]
   weapon: WeaponDef
+  /** 戰鬥開始時副手的底材；null 表示空手或不可確認。 */
+  offhandBase?: string | null
   armorEvade: number
   armorDr: number
   resist: AffinityMap
@@ -760,7 +762,7 @@ function fromCharacter(c: Character, rng: Rng, loadoutCap: number, circles = 9):
     // 技能攜帶上限：只帶攜帶中的技能與法術（戲法全帶）
     // 寄生物給的技能不佔攜帶上限（parasites.ts）
     abilities: [...carriedAbilities(c, loadoutCap), ...parasiteAbilities(c), ...schoolAbilities(c), ...lactationAbilities(c)],
-    weapon: weaponFor(c), armorEvade: armor.evade, armorDr: armor.dr + gearDr,
+    weapon: weaponFor(c), offhandBase: c.gear?.off_hand?.spec.base ?? null, armorEvade: armor.evade, armorDr: armor.dr + gearDr,
     resist: gear.resist, offense: gear.offense, baseMods: mods,
     castingAttr: castingAttr(c.class),
     statuses: [],
@@ -932,6 +934,9 @@ export function unusableReason(combat: CombatState, actor: Combatant, abilityId:
   if (a.uses?.per_turn !== undefined && (actor.usedTurn[a.id] ?? 0) >= a.uses.per_turn) return '本回合已使用'
   if (a.uses?.per_combat !== undefined && (actor.usedCombat[a.id] ?? 0) >= a.uses.per_combat) return '本場戰鬥已使用'
   if (a.uses?.per_rest !== undefined && (actor.usedRest[a.id] ?? 0) >= a.uses.per_rest) return '需要休息'
+  if (a.requires_offhand && actor.offhandBase !== a.requires_offhand) {
+    return `需要副手裝備${gearRules.bases[a.requires_offhand]?.name ?? a.requires_offhand}`
+  }
   if (actor.weaponBlock && a.damage?.some((d) => d.weapon)) return actor.weaponBlock
   if (abilityApCost(a) > actor.ap) return '行動點不足'
   if (a.type === 'spell' && castCircle(actor, a, circle) === null) return circle !== undefined && circle > (a.circle ?? 1) ? `沒有 ${circle} 環的法術環` : '沒有法術環'

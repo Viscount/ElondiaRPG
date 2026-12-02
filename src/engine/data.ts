@@ -1080,6 +1080,8 @@ export interface AbilityDef {
   unlock?: number
   circle?: number
   ap?: number
+  /** 使用時副手必須裝備這種底材（任何材料或附魔均可） */
+  requires_offhand?: string
   attr?: AttrId | 'casting'
   target: AbilityTarget
   count?: number

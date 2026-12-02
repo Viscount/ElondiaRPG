@@ -7,6 +7,7 @@ import {
 import { useContent } from '@/stores/content'
 import { parasiteRules } from '@/engine/parasites'
 import { useGame } from '@/stores/game'
+import { gearRules } from '@/engine/gear'
 import UsageNote from './UsageNote.vue'
 import Hint from '../ui/Hint.vue'
 import { ABILITY_CATEGORIES, abilityCategoryName, autoAbilityCategory, isAbilityCategory } from '@/engine/abilityCategory'
@@ -50,6 +51,10 @@ const statusList = computed(() => {
   return Object.entries(statuses).map(([id, s]) => ({ id, ...s }))
 })
 const classList = abilityClasses()
+const offhandBases = computed(() => {
+  void content.version
+  return Object.entries(gearRules.bases).filter(([, b]) => b.slot === 'off_hand' && !b.restraint).map(([id, b]) => ({ id, name: b.name }))
+})
 const TO: Record<NonNullable<ApplyDef['to']>, string> = { target: '目標', self: '自己', allies: '所有隊友', enemies: '所有敵人' }
 const ON: Record<NonNullable<ApplyDef['on']>, string> = { hit: '命中時', fail: '豁免失敗時', always: '一定' }
 const usage = computed(() => {
@@ -221,6 +226,14 @@ function setCategory(v: string) {
           </select>
         </label>
         <label>額外仇恨 <input v-model.number="draft.threat" type="number" min="-50" max="50" /></label>
+        <label>需要的副手底材
+          <select :value="draft.requires_offhand ?? ''" @change="draft.requires_offhand = ($event.target as HTMLSelectElement).value || undefined">
+            <option value="">（不限制）</option>
+            <option v-if="draft.requires_offhand && !offhandBases.some((b) => b.id === draft.requires_offhand)" :value="draft.requires_offhand">找不到：{{ draft.requires_offhand }}</option>
+            <option v-for="b in offhandBases" :key="b.id" :value="b.id">{{ b.name }}（{{ b.id }}）</option>
+          </select>
+          <Hint text="副手必須裝備這種底材；材料、品質與附魔不限。找不到底材時技能仍不能使用。" />
+        </label>
       </div>
       <div class="row checks small">
         <span>誰可以學：</span>

@@ -1654,6 +1654,8 @@ export function sanitizeAbility(id: string, raw: Partial<AbilityMod>, custom: bo
     desc: str(raw.desc, 200),
   }
   if (isAbilityCategory(raw.category)) out.category = raw.category
+  // 保留不存在的底材 id：缺少依賴時技能應被擋下，不能靜默解除限制。
+  if (str(raw.requires_offhand, 80)) out.requires_offhand = str(raw.requires_offhand, 80)
   if (type === 'skill') out.unlock = int(raw.unlock, 1, 20, 1)
   if (type === 'spell') out.circle = int(raw.circle, 1, 9, 1)
   if (raw.ap !== undefined && raw.ap !== null && String(raw.ap) !== '') out.ap = int(raw.ap, 0, 12, 2)

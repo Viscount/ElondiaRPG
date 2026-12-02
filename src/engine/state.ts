@@ -525,6 +525,12 @@ export function migrate(state: GameState): GameState {
     }
   }
   state.npcs ??= {}
+  // 舊戰鬥存檔沒有副手快照：可找到的隊員和 NPC 以角色裝備補齊，其他保持空手。
+  for (const actor of state.combat?.combatants ?? []) {
+    if (actor.offhandBase !== undefined) continue
+    const character = state.party.find((c) => c.id === actor.id) ?? (actor.npcId ? state.npcs[actor.npcId]?.character : undefined)
+    actor.offhandBase = character?.gear?.off_hand?.spec.base ?? null
+  }
   state.suggestions ??= []
   pruneStatuses(state)
   pruneAbilities(state)
