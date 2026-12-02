@@ -11,8 +11,9 @@ import { marketsHere } from '@/engine/companions'
 import { canNegotiate } from '@/engine/negotiation'
 import { canAcceptRank, guildQuests, questSpot, questTemplate, templeCost } from '@/engine/town'
 import { examOffer, examQuest, examsFirst, isExam, promotionStatus } from '@/engine/guild'
-import { canTurnIn, deliverable, isCollectQuest, isMaterialQuest, layerName, questProgressText, rewardFor } from '@/engine/materialQuests'
+import { canTurnIn, deliverable, isCollectQuest, isMaterialQuest, layerName, questDeliveryCount, questProgressText } from '@/engine/materialQuests'
 import { arrangeBoard, BOARD_SORT_NAME, parseBoardView, QUEST_GROUP_NAME, rankTooLow, type BoardSort, type BoardView, type QuestGroup } from '@/engine/questBoard'
+import { formatQuestReward, questReward } from '@/engine/questRewards'
 import { bestTool } from '@/engine/tools'
 import type { Quest } from '@/engine/types'
 import { reachable } from '@/engine/world'
@@ -140,6 +141,10 @@ const offer = computed(() => {
 const activeQuests = computed(() => examsFirst(s.value.quests.filter((q) => q.status === 'accepted' || q.status === 'ready')))
 // 材料委託可以過量交付：選要交幾份（預設全部）
 const turnInQty = ref<Record<string, number>>({})
+function turnInReward(q: Quest): string {
+  const count = questDeliveryCount(q, deliverable(s.value, q), turnInQty.value[q.id])
+  return formatMoney(questReward(s.value, q, count).totalCc)
+}
 function turnIn(q: Quest) {
   game.turnInQuest(q.id, isMaterialQuest(q) ? turnInQty.value[q.id] ?? deliverable(s.value, q) : undefined)
   refreshQuests()
@@ -433,7 +438,7 @@ const shopDesc = computed(() => {
             <template v-for="q in [row.q]" :key="q.id">
               <div><span class="tag" :class="{ hot: isExam(q) }">{{ isExam(q) ? `晉升 ${q.rank}` : q.rank }}</span> <span class="tag">{{ AREA_NAME[q.area] }}</span> {{ q.title }}<span v-if="isExam(q) && q.giver !== s.location" class="small muted">（{{ locationById(q.giver).name }}公會）</span></div>
               <div class="small muted">
-                報酬 {{ formatMoney(q.reward_cc) }}<template v-if="isMaterialQuest(q) && (q.max ?? q.goal) > q.goal">（可以過量交付到 {{ q.max }}{{ isCollectQuest(q) ? ' 份' : ' 次' }}，報酬依比例增加）</template>
+                報酬 {{ formatQuestReward(questReward(s, q)) }}<template v-if="isMaterialQuest(q) && (q.max ?? q.goal) > q.goal">（可以過量交付到 {{ q.max }}{{ isCollectQuest(q) ? ' 份' : ' 次' }}，基本報酬依比例增加）</template>
                 <span v-if="q.status === 'available' && questDeadlineDays(q, s) !== undefined">・期限 {{ questDeadlineDays(q, s) }} 天</span>
                 <span v-if="q.status !== 'available'">・{{ questProgressText(s, q) }}</span>
                 <span v-if="q.status === 'accepted' && q.deadline">・<GameIcon name="hourglass" :size="12" /> {{ deadlineText(s, q.deadline) }}</span>
@@ -452,7 +457,7 @@ const shopDesc = computed(() => {
                   :placeholder="String(deliverable(s, q))"
                 />
                 <button class="small primary" @click="turnIn(q)">
-                  交付<template v-if="isMaterialQuest(q)">（{{ formatMoney(rewardFor(q, turnInQty[q.id] ?? deliverable(s, q))) }}）</template>
+                  交付<template v-if="isMaterialQuest(q)">（{{ turnInReward(q) }}）</template>
                 </button>
               </template>
               <span v-else class="small muted">進行中</span>

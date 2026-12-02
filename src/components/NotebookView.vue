@@ -6,7 +6,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import { enemies, locationById, stories } from '@/engine/data'
 import { expireIntel, intelPlace, KEEP_OLD_POINTS } from '@/engine/intel'
 import { canTurnIn, isMaterialQuest, layerName, questProgressText } from '@/engine/materialQuests'
-import { formatMoney } from '@/engine/money'
+import { formatQuestReward, questReward } from '@/engine/questRewards'
 import { pcWords } from '@/engine/pcWords'
 import { examsFirst } from '@/engine/guild'
 import { formatTime } from '@/engine/state'
@@ -181,7 +181,7 @@ const counts = computed(() => ({
             <span v-else-if="q.deadline" class="tag" :class="{ warn: hoursLeft(s, q.deadline) < 24 }" :title="`期限：第 ${q.deadline.day} 天 ${q.deadline.hour ?? 0} 時`"><GameIcon name="hourglass" :size="12" />{{ deadlineText(s, q.deadline) }}</span>
             <button class="small" @click="abandonQuest(q)">放棄</button>
           </div>
-          <div class="small">進度：{{ questProgressText(s, q) }}・報酬 {{ formatMoney(q.reward_cc) }}{{ isMaterialQuest(q) && (q.max ?? q.goal) > q.goal ? '（可以多交，報酬依數量增加）' : '' }}</div>
+          <div class="small">進度：{{ questProgressText(s, q) }}・報酬 {{ formatQuestReward(questReward(s, q)) }}{{ isMaterialQuest(q) && (q.max ?? q.goal) > q.goal ? '（可以多交，基本報酬依數量增加）' : '' }}</div>
           <div class="small muted">
             地點：{{ where(q) }}<template v-if="q.monster">・目標：{{ enemies[q.monster]?.name ?? q.monster }}</template>・交付：{{ locationById(q.giver).name }}的冒險者公會
             <span v-if="q.flags?.lead" class="tag">有線索 +5</span>

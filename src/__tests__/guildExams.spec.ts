@@ -48,12 +48,18 @@ describe('晉升考核：各城鎮的公會各發一個，挑一個接，在哪�
     abandonQuest(state, a.id)
     acceptQuest(state, b.id)
     expect(examQuest(state)?.id).toBe(b.id)
+    // 河谷鎮到晨霧修道院遺址：單程 3 天官道，往返四人食宿共 360 白鸛
+    expect(b.target).toBe('mist_abbey')
+    expect(b.travel_reward_cc).toBe(360)
     b.progress = b.goal
     b.status = 'ready'
     // 在發考核以外的城鎮交付
     visitGuild(state, 'soriel')
     expect(guildQuests(state).some((q) => q.id === b.id)).toBe(true)
-    turnInQuest(state, b.id)
+    const moneyBefore = state.money_cc
+    const report = turnInQuest(state, b.id)
+    expect(report.changes.money_parts).toContainEqual({ amount: 360, label: '四人往返路費' })
+    expect(state.money_cc - moneyBefore).toBe(b.reward_cc + 360)
     expect(playerRank(state)).toBe('E')
     // 升階之後，各地還沒接的舊考核撤下
     expect(state.quests.some((q) => q.flags?.exam && q.status === 'available' && q.rank === 'E')).toBe(false)

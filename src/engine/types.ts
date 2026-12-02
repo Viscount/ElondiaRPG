@@ -893,6 +893,8 @@ export interface Quest {
   goal: number
   progress: number
   reward_cc: number
+  /** 冒險區域委託另付的四人標準往返路費。 */
+  travel_reward_cc?: number
   /** 材料委託：要交的材料；討伐、掉落委託：目標怪物（enemies 的 id）與牠出現的那一層 */
   item?: string
   monster?: string

@@ -65,6 +65,13 @@ describe('委託板的篩選與排序', () => {
     expect(arrangeBoard(state, [high, mid, low], view({ sort: 'deadline' })).shown[0]!.id).toBe(low.id)
   })
 
+  it('sorts by the advertised total including the round-trip fare', () => {
+    const state = game()
+    const local = quest({ reward_cc: 80 })
+    const distant = quest({ area: 'dungeon', reward_cc: 50, travel_reward_cc: 600 })
+    expect(ids(arrangeBoard(state, [local, distant], view({ sort: 'reward' })).shown)).toEqual([distant.id, local.id])
+  })
+
   it('filters by area and quest type', () => {
     const state = game()
     const pest = quest({ kind: 'pest', area: 'town' })

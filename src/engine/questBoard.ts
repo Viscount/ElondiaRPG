@@ -4,6 +4,7 @@
 import { questDeadlineDays } from './deadlines'
 import { isExam } from './guild'
 import { RANK_ORDER } from './materialQuests'
+import { questReward } from './questRewards'
 import { canAcceptRank } from './town'
 import type { GameState, Quest, QuestKind } from './types'
 
@@ -59,7 +60,7 @@ function sortQuests(state: GameState, list: Quest[], sort: BoardSort): Quest[] {
   if (sort === 'board') return [...list.filter(isExam), ...list.filter((q) => !isExam(q))]
   const key = (q: Quest): number => {
     if (sort === 'rank') return -RANK_ORDER.indexOf(q.rank)
-    if (sort === 'reward') return -q.reward_cc
+    if (sort === 'reward') return -questReward(state, q).totalCc
     return questDeadlineDays(q, state) ?? Number.POSITIVE_INFINITY
   }
   // 同分照原本的順序（Array.prototype.sort 是穩定排序）

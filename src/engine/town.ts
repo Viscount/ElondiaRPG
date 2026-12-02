@@ -19,14 +19,15 @@ import { clearQuestMarkers, landmarkHidden } from './grid'
 import { innCost, longRest } from './rest'
 import { applyEffects, type RewardEffect } from './effects'
 import {
-  canTurnIn, deliverable, isCollectQuest, isMaterialQuest, layerName, layerRanks, postDungeonQuests, postWildQuests, RANK_ORDER, rewardFor,
+  canTurnIn, deliverable, isCollectQuest, isMaterialQuest, layerName, layerRanks, postDungeonQuests, postWildQuests, questDeliveryCount, RANK_ORDER,
   rewardRange,
 } from './materialQuests'
 import { formatMoney } from './money'
+import { formatQuestReward, lockQuestTravelReward, questReward } from './questRewards'
 import { addHours, commitReport, newReportId, player, withRng } from './state'
 import type { GameState, GuildRank, Quest, Report } from './types'
 import { shortestPath } from './world'
-import { gameRule, rewardMoney } from './gameRules'
+import { gameRule } from './gameRules'
 import { squadMates } from './squads'
 import { rollBreakdown, sumParts } from './rollParts'
 import { nurseryRefusal } from './children'
@@ -220,7 +221,9 @@ export function canAcceptRank(state: GameState, rank: GuildRank, quest?: Pick<Qu
 /** 這座城的委託板：這裡發的委託，加上在別的公會接的晉升考核（階級各地通用，在這裡也能交付） */
 function boardQuests(state: GameState): Quest[] {
   const exam = examQuest(state)
-  return state.quests.filter((q) => (q.giver === state.location || q === exam) && q.status !== 'completed')
+  const quests = state.quests.filter((q) => (q.giver === state.location || q === exam) && q.status !== 'completed')
+  for (const quest of quests) lockQuestTravelReward(state, quest)
+  return quests
 }
 
 export function guildQuests(state: GameState): Quest[] {
@@ -290,12 +293,14 @@ export function acceptQuest(state: GameState, questId: string): Report {
   if (!quest) throw new Error('找不到這個委託')
   if (!canAcceptRank(state, quest.rank, quest)) throw new Error('公會階級不足，無法接取')
   if (isExam(quest)) acceptExam(state, quest)
+  lockQuestTravelReward(state, quest)
   quest.status = 'accepted'
   setQuestDeadline(state, quest)
   const report = baseReport(state, 'quest', 0.5)
   report.location.scene = `${locationById(state.location).name}的冒險者公會`
   report.quest = { id: quest.id, title: quest.title, rank: quest.rank, status: 'accepted' }
-  report.outcome.summary = `接下 ${quest.rank} 級委託「${quest.title}」，報酬 ${formatMoney(quest.reward_cc)}${quest.deadline ? `，期限到第 ${quest.deadline.day} 天 ${quest.deadline.hour} 時` : ''}。`
+  const pay = formatQuestReward(questReward(state, quest))
+  report.outcome.summary = `接下 ${quest.rank} 級委託「${quest.title}」，報酬 ${pay}${quest.deadline ? `，期限到第 ${quest.deadline.day} 天 ${quest.deadline.hour} 時` : ''}。`
   report.lore_keys!.push(locationById(quest.target).name, '冒險者公會')
   return commitReport(state, report)
 }
@@ -364,20 +369,21 @@ export function turnInQuest(state: GameState, questId: string, count?: number): 
   if (quest.giver !== state.location && !isExam(quest)) throw new Error(`請回到${locationById(quest.giver).name}交付`)
   const material = isMaterialQuest(quest)
   const most = material ? deliverable(state, quest) : quest.goal
-  const n = material ? Math.max(quest.goal, Math.min(most, Math.round(count ?? most))) : quest.goal
+  const n = material ? questDeliveryCount(quest, most, count) : quest.goal
   if (material && n > most) throw new Error('數量不夠')
-  const pay = rewardMoney(state, material ? rewardFor(quest, n) : quest.reward_cc)
+  lockQuestTravelReward(state, quest)
+  const pay = questReward(state, quest, n)
   quest.status = 'completed'
   if (material) quest.delivered = n
   const report = baseReport(state, 'quest', 0.5)
   report.location.scene = `${locationById(state.location).name}的冒險者公會`
   report.quest = { id: quest.id, title: quest.title, rank: quest.rank, status: 'completed' }
   const extra = n > quest.goal ? `（多交了 ${n - quest.goal} ${isCollectQuest(quest) ? '份' : '次'}）` : ''
-  report.outcome.summary = `交付委託「${quest.title}」${extra}，獲得報酬 ${formatMoney(pay)}。`
+  report.outcome.summary = `交付委託「${quest.title}」${extra}，獲得報酬 ${formatQuestReward(pay)}。`
   const tpl = questTemplate(quest)
   // 報酬模板：金錢、聲望、交付物品，加上範本額外的報酬（物品、親密度、夥伴……）
   const effects: RewardEffect[] = [
-    { type: 'money', amount: pay },
+    { type: 'money', amount: pay.baseCc, label: '委託報酬' },
     ...(isCollectQuest(quest) && quest.item ? [{ type: 'item' as const, name: quest.item, qty: -n }] : []),
     { type: 'reputation', faction: 'guild', delta: RANK_ORDER.indexOf(quest.rank) + 1 },
     ...(tpl?.item ? [{ type: 'item' as const, name: tpl.item, qty: -(tpl.qty ?? 1) }] : []),
@@ -387,6 +393,10 @@ export function turnInQuest(state: GameState, questId: string, count?: number): 
   const xp = questXp(quest, n)
   if (xp > 0) effects.push({ type: 'xp', amount: xp })
   const notes = applyEffects(state, report, effects)
+  if (pay.travelCc > 0) {
+    report.changes.money_cc = (report.changes.money_cc ?? 0) + pay.travelCc
+    ;(report.changes.money_parts ??= []).push({ amount: pay.travelCc, label: '四人往返路費' })
+  }
   if (notes.length) report.outcome.summary += notes.join('；')
   if (isExam(quest)) {
     // 通過晉升考核：升階

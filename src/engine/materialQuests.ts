@@ -97,6 +97,10 @@ export function canTurnIn(state: GameState, q: Quest): boolean {
   return q.status === 'accepted' && isMaterialQuest(q) && deliverable(state, q) > 0
 }
 
+export function questDeliveryCount(q: Quest, available: number, requested = available): number {
+  return Math.max(q.goal, Math.min(available, Math.round(requested)))
+}
+
 /** 交付 count 份的報酬：基本報酬依比例增加 */
 export function rewardFor(q: Quest, count: number): number {
   return Math.round((q.reward_cc * count) / Math.max(1, q.goal))

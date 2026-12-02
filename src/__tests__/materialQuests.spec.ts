@@ -6,6 +6,7 @@ import { enterLocation, gatherQty, generateLayer, goOutskirts, standOn } from '@
 import { gameRule } from '@/engine/gameRules'
 import { advanceBossHunts, canTurnIn, deliverable, rankForLevel, RANK_ORDER, rewardFor, rewardRange } from '@/engine/materialQuests'
 import { locationById } from '@/engine/data'
+import { questReward } from '@/engine/questRewards'
 import { newGame, withRng } from '@/engine/state'
 import { acceptQuest, guildQuests, turnInQuest } from '@/engine/town'
 import type { GameState, Quest } from '@/engine/types'
@@ -58,6 +59,64 @@ describe('quest reward table', () => {
     expect(rewardRange('B')[0] / rewardRange('C')[0]).toBeLessThan(10)
     expect(rewardRange('C', 'team')).toEqual(t.C!.team)
     expect(rewardRange('B', 'solo')).toEqual(t.B!.solo)
+  })
+})
+
+describe('冒險區域委託的四人往返路費', () => {
+  it.each([
+    { birthplace: 'soriel', target: 'whisper_crypt', cost: 600 },
+    { birthplace: 'windspeak', target: 'whisper_crypt', cost: 240 },
+    { birthplace: 'tidehaven', target: 'tidefall_cave', cost: 400 },
+    { birthplace: 'rhineburg', target: 'whisper_crypt', cost: 0 },
+  ])('quotes $cost from $birthplace to $target for a fixed party of four', ({ birthplace, target, cost }) => {
+    const state = newGame({ name: '測試者', race: 'human', classId: 'fighter', seed: 8, birthplace, tags: ['sailor'] })
+    expect(state.party).toHaveLength(1)
+    const board = guildQuests(state)
+    const clear = board.find((q) => q.kind === 'clear_dungeon' && q.target === target)!
+    expect(clear.travel_reward_cc).toBe(cost)
+    expect(questReward(state, clear).totalCc).toBe(clear.reward_cc + cost)
+    const local = board.find((q) => q.area === 'outskirts')!
+    expect(local.travel_reward_cc).toBeUndefined()
+    expect(questReward(state, local).totalCc).toBe(local.reward_cc)
+  })
+
+  it('pays travel on each commission, once per turn-in even for extra material quantities', () => {
+    const state = newGame({ name: '測試者', race: 'human', classId: 'fighter', seed: 8, birthplace: 'soriel', options: { moneyMult: 2 } })
+    state.guild!.rank = 'S'
+    const clear = guildQuests(state).find((q) => q.kind === 'clear_dungeon' && q.target === 'whisper_crypt')!
+    const accepted = acceptQuest(state, clear.id)
+    expect(accepted.outcome.summary).toContain('四人往返路費')
+    clear.status = 'ready'
+    const before = state.money_cc
+    const cleared = turnInQuest(state, clear.id)
+    expect(cleared.changes.money_cc).toBe(clear.reward_cc * 2 + 600)
+
+    const gather: Quest = {
+      id: 'old-gather', title: '採集藥草', kind: 'gather_dungeon', area: 'dungeon', rank: 'E',
+      giver: 'soriel', target: 'whisper_crypt', item: '藥草', goal: 2, max: 6, progress: 0,
+      reward_cc: 80, status: 'accepted',
+    }
+    state.quests.push(gather)
+    give(state, '藥草', 4)
+    expect(questReward(state, gather, 4).totalCc).toBe(920)
+    const gathered = turnInQuest(state, gather.id, 4)
+    expect(gather.travel_reward_cc).toBe(600)
+    expect(gathered.changes.money_parts).toEqual([
+      { amount: 320, label: '委託報酬' },
+      { amount: 600, label: '四人往返路費' },
+    ])
+    expect(validate(gathered), JSON.stringify(validate.errors)).toBe(true)
+    expect(state.money_cc - before).toBe(clear.reward_cc * 2 + 600 + 920)
+    expect(() => turnInQuest(state, gather.id, 4)).toThrow('委託尚未完成')
+  })
+
+  it('can quote an old commission whose custom dungeon has been removed', () => {
+    const state = game()
+    const oldQuest: Quest = {
+      id: 'old-clear', title: '清剿', kind: 'clear_dungeon', area: 'dungeon', rank: 'E',
+      giver: state.location, target: 'removed-dungeon', goal: 1, progress: 0, reward_cc: 80, status: 'accepted',
+    }
+    expect(questReward(state, oldQuest).totalCc).toBe(80)
   })
 })
 
@@ -159,7 +218,7 @@ describe('material quests', () => {
     standOn(state, 'guild')
     const money = state.money_cc
     turnInQuest(state, q.id)
-    expect(state.money_cc - money).toBe(rewardFor(q, q.max!))
+    expect(state.money_cc - money).toBe(rewardFor(q, q.max!) + (q.travel_reward_cc ?? 0))
   })
 })
 
