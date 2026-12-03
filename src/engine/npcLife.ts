@@ -208,6 +208,7 @@ function placeFor(state: GameState, rng: Rng, rec: NpcRecord): { name: string; d
 
 /** 替一個人擲一次：寫進近況，有升級、換裝時改他的角色資料。回傳有沒有新的近況 */
 export function rollOnce(state: GameState, rec0: NpcRecord, day: number, ctx: LustCtx = { paired: new Set(), touched: new Set() }): boolean {
+  if (rec0.adventurerSince !== undefined && day < rec0.adventurerSince) return false
   const rng = new Rng(hashString(`${rec0.id}:life:${day}`))
   const fixed = isFixed(rec0.id)
   const pcLevel = state.party.find((m) => m.isPlayer)?.level ?? 1
@@ -363,7 +364,7 @@ export function keepsFirst(state: GameState, id: string): boolean {
 const maleBlocked = (rec: NpcRecord) => !tagsAllowed(['male_partner']) && (rec.character?.gender ?? rec.gender) === 'male'
 
 /** 挑一個認識的 NPC 當對象：只挑住在同一座城的，互相寫了關係的比較容易 */
-function pickPartner(state: GameState, rng: Rng, rec: NpcRecord, ctx: LustCtx): NpcRecord | undefined {
+function pickPartner(state: GameState, rng: Rng, rec: NpcRecord, day: number, ctx: LustCtx): NpcRecord | undefined {
   if (!canPair(state, rec.id) || maleBlocked(rec) || !rec.location) return undefined
   const pick = lustRules().pair_pick
   const related = new Set(Object.keys(rec.relations ?? {}))
@@ -371,6 +372,7 @@ function pickPartner(state: GameState, rng: Rng, rec: NpcRecord, ctx: LustCtx): 
   const seen = new Set<string>()
   for (const o of [...knownNpcs(state), ...[...related].map((id) => npcRecord(state, id)).filter((r): r is NpcRecord => !!r)]) {
     if (o.id === rec.id || seen.has(o.id) || o.dead || o.hostile || ctx.paired.has(o.id)) continue
+    if (o.adventurerSince !== undefined && day < o.adventurerSince) continue
     seen.add(o.id)
     if (state.party.some((m) => m.id === o.id) || state.captives?.npcs.includes(o.id) || inLeadEvent(state, o.id)) continue
     if (!canPair(state, o.id) || devoted(state, o.id) || maleBlocked(o) || keepsFirst(state, o.id)) continue
@@ -398,6 +400,7 @@ function grow(state: GameState, id: string, day: number) {
  * 沒有的話擲自慰。記進性經歷，回傳近況的一句（沒有事時 null）。用「id＋lust＋日子」的固定亂數
  */
 export function rollLust(state: GameState, rec: NpcRecord, day: number, ctx: LustCtx): { text: string; adult: NonNullable<NpcNews['adult']> } | null {
+  if (rec.adventurerSince !== undefined && day < rec.adventurerSince) return null
   // 「性經歷」整個關掉時，私生活不擲成人向的事
   if (!sexRecordsOn()) return null
   const rng = new Rng(hashString(`${rec.id}:lust:${day}`))
@@ -421,7 +424,7 @@ export function rollLust(state: GameState, rec: NpcRecord, day: number, ctx: Lus
   }
   const partnerP = Math.min(r.partner.max, (r.partner.base + (lewdness / 100) * r.partner.per_lewd) * scale) * (virgin ? r.partner.virgin_mult : 1)
   if (!ctx.paired.has(rec.id) && !chaste && rng.chance(partnerP)) {
-    const partner = rng.chance(r.weights.pair / (r.weights.pair + r.weights.stranger + r.weights.service)) ? pickPartner(state, rng, rec, ctx) : undefined
+    const partner = rng.chance(r.weights.pair / (r.weights.pair + r.weights.stranger + r.weights.service)) ? pickPartner(state, rng, rec, day, ctx) : undefined
     if (partner) {
       const sex = rng.int(1, 3)
       const text = rng.pick([`和${partner.name}在${town}共度了一夜`, `和${partner.name}偷偷發生了關係`, `和${partner.name}喝了酒，一起回了房間`])

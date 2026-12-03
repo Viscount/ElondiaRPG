@@ -21,6 +21,7 @@ import { hasItemKey, itemKey, sameShape } from './itemKey'
 import { backfillLewdSkills, lewdDaily, noteAdultScene } from './lewd'
 import { dropStaleHomeEvent, staffDaily } from './staff'
 import { familyTick } from './pregnancy'
+import { tickChildren } from './children'
 import { pcTagStartItems, sanitizePcTags } from './pcTags'
 import { startCrafts } from './crafting'
 import { occupationFor } from './npcs'
@@ -553,6 +554,7 @@ export function migrate(state: GameState): GameState {
   refreshParasiteMarks(state.party)
   // 這個世界沒有的自建地下城：人在裡面時送回聚落（格子位置清掉，load 會重新進入地點）
   pruneLocations(state)
+  tickChildren(state)
   // 屬性都加滿了還剩的屬性點（舊版可以一直苦練屬性）：用經驗換來的退回經驗，其餘收回，免得「待處理」消不掉
   for (const c of state.party) refundSpareAttrPoints(c, state)
   return state
@@ -754,7 +756,7 @@ export function commitReport(state: GameState, report: Report): Report {
 
   state.reports.push(report)
   recordMemory(state, report)
-  // 懷孕：察覺、陣痛、生產（docs/FAMILY.md）
+  // 家庭：察覺、陣痛、生產及孩子成年（docs/FAMILY.md）
   familyTick(state)
   // 等著回答的家裡的事：那個人已經不是家裡的人（死了、被解雇、被帶走……）就作廢，免得卡住
   dropStaleHomeEvent(state)

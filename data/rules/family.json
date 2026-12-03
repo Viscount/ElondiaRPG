@@ -109,6 +109,9 @@
     "check": 1,
     "combat_max_hp": 0.8
   },
+  "child_growth": {
+    "adult_days": 180
+  },
   "nursery": {
     "fee_cc": 10,
     "escort_cc_per_day": 30

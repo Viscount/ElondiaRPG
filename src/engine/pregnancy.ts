@@ -13,7 +13,7 @@ import { tattooTemplate } from './tattoos'
 import { parasiteDef } from './parasites'
 import familyJson from '@data/rules/family.json'
 import { attrParts, rollBreakdown, sumParts } from './rollParts'
-import { addChild, autoPlace, birthPlaceOptions, childrenNote, hasTemple, nurseryRefusal, placeText } from './children'
+import { addChild, autoPlace, birthPlaceOptions, childrenNote, hasTemple, nurseryRefusal, placeText, tickChildren } from './children'
 import { tagsAllowed } from './content'
 import { genderDef, GENDER_IDS, locationName, npcPool, type AttrId } from './data'
 import { gameRule } from './gameRules'
@@ -224,7 +224,7 @@ function inSettlement(state: GameState): boolean {
 }
 
 /**
- * 每次結算（commitReport、advanceTime）：產後虛弱到期、察覺、陣痛與生產。
+ * 每次結算（commitReport、advanceTime）：產後虛弱到期、察覺、陣痛、生產與孩子成年。
  * 不在隊上的人到了預產日在他的城裡自動生下；隊上的人跳生產事件（一次一位）
  */
 export function familyTick(state: GameState) {
@@ -268,6 +268,7 @@ export function familyTick(state: GameState) {
   if (state.pendingBirth && !state.pregnancies?.[state.pendingBirth.mother]) delete state.pendingBirth
   pruneLactation(state)
   syncPregnancyMarks(state)
+  tickChildren(state)
 }
 
 /** 長休之後：初期的人有機會孕吐（rest.ts 呼叫） */

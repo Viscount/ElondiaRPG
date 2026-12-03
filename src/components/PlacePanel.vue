@@ -244,7 +244,7 @@ const templeMenu = computed<MenuItem[]>(() => [
     id: 'checkup', icon: 'search', label: '診察', detail: '請修女看看隊伍裡有沒有人懷孕（包括還沒察覺的）',
     badge: formatMoney(CHECKUP_CC), disabled: s.value.money_cc < CHECKUP_CC,
   } as MenuItem] : []),
-  ...(tagsAllowed(['pregnancy']) || childrenAtTemple(s.value, s.value.location).length ? [{
+  ...(tagsAllowed(['pregnancy']) || childrenAtTemple(s.value, s.value.location).length || templeDebt(s.value) ? [{
     id: 'nursery', icon: 'heart', label: '育幼院', detail: '寄養的孩子、寄養費、探望、接回家',
     badge: templeDebt(s.value) ? `欠 ${formatMoney(templeDebt(s.value))}` : childrenAtTemple(s.value, s.value.location).length, tone: templeDebt(s.value) ? 'gold' : undefined,
   } as MenuItem] : []),

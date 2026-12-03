@@ -596,6 +596,8 @@ export interface MarkTerms {
 /** 遊戲中登場的 NPC（含程式生成的）；不在隊伍時保存角色資料，再次入隊時沿用 */
 export interface NpcRecord extends NpcDef {
   generated?: boolean
+  /** 從孩子成為冒險者的日子，幕後近況從這天起才會發生 */
+  adventurerSince?: number
   /** 歡愉的惡作劇改過性別（genderSwap.ts）：原本的性別與哪一天；交給 AI 時附上說明 */
   genderSwap?: { from: string; day: number }
   /** 程式生成的文字已經請 AI 潤飾過（名單的潤飾，每個人一次） */
@@ -1472,5 +1474,7 @@ export interface ChildRecord {
   mother: { id: string; name: string }
   /** 沒有 = 父親不明 */
   father?: { id?: string; name: string }
+  /** 成年後的角色與成年日；原本的安置地保留在家庭檔案，供結算寄養費 */
+  adult?: { npc: string; day: number }
   where: ChildPlace
 }

@@ -11,6 +11,7 @@ import type { CheckCtx } from './perks'
 import type { Character, GameState, PregnancyStage, PregnancyState } from './types'
 
 interface FamilyRules {
+  child_growth: { adult_days: number }
   stages: { id: PregnancyStage; name: string; at: number }[]
   checks: Partial<Record<PregnancyStage, { check: CheckFilter; bonus: number }[]>>
   postpartum: { days: number; fail_days: number; check: number }

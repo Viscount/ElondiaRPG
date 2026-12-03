@@ -24,7 +24,7 @@
 | 🏘️ 城鎮事件 | 在聚落裡走上設施時遇到的選擇事件（[TRAVEL_EVENTS](TRAVEL_EVENTS.md) 第 6 節） | 是 | `events/RoadEventPanel`（`town`） |
 | 💞 關係變化 | AI 寫敘事或判定後提議更新和某人的關係 | 否，可以稍後 | `events/SuggestionPanel` |
 | ⬆️ 升級 | 有能力三選一或屬性點還沒分配 | 否，可以稍後 | `events/LevelUpPanel`（到隊伍視窗選） |
-| 🍼 家人的消息 | 察覺懷孕、開始陣痛、不在隊上的人生下孩子（[FAMILY](FAMILY.md)）；按「知道了」寫成一筆日誌 | 否，可以稍後 | `EventCenter` 裡直接顯示 |
+| 🍼 家人的消息 | 察覺懷孕、開始陣痛、不在隊上的人生下孩子、孩子成年（[FAMILY](FAMILY.md)）；按「知道了」寫成一筆日誌 | 否，可以稍後 | `EventCenter` 裡直接顯示 |
 | 🌟 特質的機會 | 隊員有學特質的機會（[PERKS](PERKS.md)） | 否，可以稍後 | `events/PerkOfferPanel` |
 
 「擋住行動」的事件不處理就不能移動、短休（引擎丟出「先回應主人的要求」之類的錯誤），排在佇列前面，不能稍後。短休、長休也一樣，要先處理這些事件，等待中的旅途事件與城鎮事件也算（`rest.ts` 的 `restEventBlock`）。

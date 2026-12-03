@@ -11,7 +11,9 @@ import { specRarity } from '../items/itemInfo'
 import { hitDiceLeft, hitDie } from '@/engine/rest'
 import { isBound, isNoncombatant, leaderOf } from '@/engine/party'
 import { awayCompanions, awayLabel } from '@/engine/away'
-import { childrenOf, owedFee, placeText } from '@/engine/children'
+import { adulthoodDay, childrenOf, owedFee, placeText } from '@/engine/children'
+import { inviteRefusal } from '@/engine/companions'
+import { whereaboutsOf } from '@/engine/population'
 import { formatMoney } from '@/engine/money'
 import NameTag from '../NameTag.vue'
 import MasterRosterPropose from './MasterRosterPropose.vue'
@@ -61,8 +63,23 @@ for (const m of s.value.party) {
 onMounted(() => requestAnimationFrame(() => requestAnimationFrame(() => { for (const k of Object.keys(xpFrom)) delete xpFrom[k] })))
 // 不在隊上的夥伴：留在房子、寄放在酒館（要親自回去才帶得上）
 const away = computed(() => awayCompanions(s.value))
-// 家人：嬰兒（docs/FAMILY.md 第 7.5 節）
-const kids = computed(() => childrenOf(s.value))
+// 家人的安置與成年後的冒險者資料（docs/FAMILY.md 第 7 節）
+const kids = computed(() => childrenOf(s.value).map((k) => {
+  const id = k.adult?.npc
+  const member = id ? s.value.party.find((m) => m.id === id) : undefined
+  const npc = id ? s.value.npcs?.[id] : undefined
+  const person = member ?? npc?.character ?? npc
+  return {
+    ...k,
+    daysLeft: Math.max(0, adulthoodDay(k) - s.value.time.day),
+    adventurer: person ? `成年冒險者・${className(person.class)} Lv.${person.level}` : '已成年',
+    location: id ? (member ? '在隊伍中' : whereaboutsOf(s.value, id)) : placeText(s.value, k.where),
+    canInvite: !!id && !!npc && !member && !inCombat.value && !bound.value && !inviteRefusal(s.value, id),
+  }
+}))
+function inviteChild(id: string, name: string) {
+  game.requireRoom(1, `邀請${name}`, () => game.perform({ kind: 'invite', target: id, text: '' }))
+}
 const BOND: Record<string, string> = { hired: '受雇', voluntary: '自願', slave: '奴隸' }
 function canDismiss(m: Character) {
   return !m.isPlayer && !m.group && m.bond !== 'slave' && m.bond !== 'guest'
@@ -198,13 +215,14 @@ function canDismiss(m: Character) {
 
   <section v-if="kids.length" class="panel away">
     <h3><GameIcon name="heart" :size="16" /> 家人 <span class="muted small">{{ kids.length }} 個孩子</span></h3>
-    <p class="small muted">孩子住在神殿的育幼院（每天寄養費）或自己的房子。到那座城的神殿「育幼院」或房子的「孩子」可以探望、繳費、接回家或送去育幼院。</p>
+    <p v-if="kids.some((k) => !k.adult)" class="small muted">可以在神殿育幼院或自家探望孩子。成年後，可以到養育地的聚落與他見面。</p>
     <ul class="plain">
       <li v-for="k in kids" :key="k.id" class="away-row">
-        <span>🍼 {{ k.name }}</span>
-        <span class="small muted">{{ s.time.day - k.born }} 天大・母親{{ k.mother.name }}・父親{{ k.father?.name ?? '不明' }}</span>
-        <span class="small where"><GameIcon :name="k.where.kind === 'home' ? 'home' : 'heart'" :size="12" /> {{ placeText(s, k.where) }}</span>
+        <span><GameIcon :name="k.adult ? 'star' : 'heart'" :size="14" /> {{ k.name }}</span>
+        <span class="small muted">{{ k.adult ? k.adventurer : `${s.time.day - k.born} 天大（再 ${k.daysLeft} 天成年）` }}・母親{{ k.mother.name }}・父親{{ k.father?.name ?? '不明' }}</span>
+        <span class="small where">{{ k.location }}</span>
         <span v-if="owedFee(s, k)" class="small">欠寄養費 {{ formatMoney(owedFee(s, k)) }}</span>
+        <button v-if="k.adult && k.canInvite" class="small" :disabled="!!s.pendingAction" @click="inviteChild(k.adult.npc, k.name)">邀請同行</button>
       </li>
     </ul>
   </section>
