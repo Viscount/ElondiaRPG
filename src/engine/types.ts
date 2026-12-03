@@ -895,6 +895,8 @@ export interface Quest {
   reward_cc: number
   /** 冒險區域委託另付的四人標準往返路費。 */
   travel_reward_cc?: number
+  /** 層主討伐／晉升考核發布時抽定的額外報酬；有圖紙時，裝備作為備用獎勵。 */
+  bonus_reward?: { gear: GearSpec; blueprint?: string }
   /** 材料委託：要交的材料；討伐、掉落委託：目標怪物（enemies 的 id）與牠出現的那一層 */
   item?: string
   monster?: string

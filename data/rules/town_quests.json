@@ -11,6 +11,14 @@
   "deadline_days": { "town": 3, "outskirts": 5, "dungeon": 7, "per_travel_day": 2, "max": 40 },
   "$comment_deadline": "委託的期限：接下時決定，城內 town 天、近郊 outskirts 天；地下城 dungeon 天再加上來回路程（per_travel_day × 單程最多天數），最多 max 天。過了期限還沒完成目標就逾期失敗（公會聲望 -1）；目標達成之後不會逾期。",
   "$comment_refresh": "公會委託板每 refresh_days 天更新一次：沒人接的委託撤下（談過報酬的保留），換上新的一批。已接下的委託不受影響。",
+  "bonus_rewards": {
+    "$comment": "一般層主討伐和晉升考核各抽一項額外報酬。底材按目錄價區間篩選，裝備以該階級的等級下限生成；抽到圖紙時只選未持有的。無可領圖紙時改發同一委託的備用裝備。",
+    "blueprint_chance": 0.5,
+    "base_price_cc": {
+      "F": [0, 100], "E": [20, 180], "D": [40, 250], "C": [60, 350],
+      "B": [100, 450], "A": [150, 650], "S": [200, 900]
+    }
+  },
   "material_quests": {
     "$comment": "材料與討伐委託（系統生成的一般委託）。gather_wild：近郊採集點的材料（maps.json 的 wild.resource_items）；gather_dungeon：地下城周邊採集點的材料（dungeon.resource_items），只在周邊（layer）出現；drop_wild：這座城鎮近郊怪物掉落的材料；drop_dungeon：附近地下城怪物（不含層主）掉落的材料；drop_boss：附近地下城層主掉落的打造材料（min_tier 級以上；第 4～7 級只有層主會掉，材料價值改用自己的 item_value_mult，R12）；boss_hunt：附近地下城的層主。rank 為固定等級，ranks 為依怪物等級浮動的範圍。qty 為要交的份數（討伐為次數），可以過量交付到 max_multiplier 倍，報酬依交付的數量比例增加。報酬 = 等級的報酬範圍 + 材料價格 × 份數 × item_value_mult（討伐再乘 reward_mult）。帶著委託進入近郊或地下城的那一層時，確保有足量的採集點或戰鬥點（每種最多 max_cells 格）。每座城鎮發 gather_wild、drop_wild 各 per_town 個；附近的地下城除了清剿委託，再隨機挑 dungeon_quests 座各發一個，種類依 dungeon_kinds 的權重。",
     "max_multiplier": 3,

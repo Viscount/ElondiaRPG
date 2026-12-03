@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
+import { gearRules, gearSpecOf } from '@/engine/gear'
 import { examOffer, examQuest, playerRank } from '@/engine/guild'
 import { enterLocation, standOn } from '@/engine/grid'
+import { formatQuestReward, questReward } from '@/engine/questRewards'
 import { newGame } from '@/engine/state'
 import { abandonQuest, acceptQuest, guildQuests, turnInQuest } from '@/engine/town'
-import type { GameState } from '@/engine/types'
+import type { GameState, Quest } from '@/engine/types'
 import { arriveAt } from './helpers/travel'
 
 function ready(): GameState {
@@ -38,9 +40,13 @@ describe('晉升考核：各城鎮的公會各發一個，挑一個接，在哪�
 
   it('takes only one at a time, can switch after dropping it, and turns in at any guild', () => {
     const state = ready()
+    state.blueprints = Object.keys(gearRules.bases)
     const a = visitGuild(state, 'soriel').find((q) => q.flags?.exam)!
     acceptQuest(state, a.id)
     const b = visitGuild(state, 'rivervale').find((q) => q.flags?.exam && q.id !== a.id)!
+    const quote = questReward(state, b)
+    expect(quote.bonus?.effect.type).toBe('gear')
+    expect(formatQuestReward(quote)).toContain('晉升獎勵')
     expect(() => acceptQuest(state, b.id)).toThrow('先放棄')
     // 在別的公會也看得到接下的考核
     expect(guildQuests(state).some((q) => q.id === a.id)).toBe(true)
@@ -60,8 +66,32 @@ describe('晉升考核：各城鎮的公會各發一個，挑一個接，在哪�
     const report = turnInQuest(state, b.id)
     expect(report.changes.money_parts).toContainEqual({ amount: 360, label: '四人往返路費' })
     expect(state.money_cc - moneyBefore).toBe(b.reward_cc + 360)
+    const gear = report.changes.items_gained?.[0]
+    expect(gear?.qty).toBe(1)
+    expect(gearSpecOf(state, gear!.name)).toEqual(b.bonus_reward?.gear)
+    expect(report.outcome.summary).toContain(formatQuestReward(quote))
+    expect(state.inventory.find((item) => item.name === gear!.name)?.qty).toBe(1)
+    expect(() => turnInQuest(state, b.id)).toThrow('委託尚未完成')
     expect(playerRank(state)).toBe('E')
     // 升階之後，各地還沒接的舊考核撤下
     expect(state.quests.some((q) => q.flags?.exam && q.status === 'available' && q.rank === 'E')).toBe(false)
+  })
+
+  it('also awards the rank bonus when the exam is a dungeon clear', () => {
+    const state = ready()
+    state.guild!.rank = 'E'
+    const exam: Quest = {
+      id: 'clear-exam', title: '晉升考核（D 級）', rank: 'D', kind: 'clear_dungeon', area: 'dungeon',
+      giver: 'soriel', target: 'whisper_crypt', layer: 'middle', goal: 3, progress: 0,
+      reward_cc: 80, status: 'available', flags: { exam: true },
+      bonus_reward: { gear: { base: 'shield', material: 'steel' }, blueprint: 'shield' },
+    }
+    state.quests.push(exam)
+    expect(acceptQuest(state, exam.id).outcome.summary).toContain('晉升獎勵 盾圖紙')
+    exam.progress = exam.goal
+    exam.status = 'ready'
+    turnInQuest(state, exam.id)
+    expect(playerRank(state)).toBe('D')
+    expect(state.blueprints).toContain('shield')
   })
 })

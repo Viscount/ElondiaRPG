@@ -1412,8 +1412,17 @@ export interface MaterialQuestRules {
 export interface QuestDeadlineRules { town: number; outskirts: number; dungeon: number; per_travel_day: number; max: number }
 /** 交付委託的經驗：只給 kinds 列的委託，per_rank_level × 委託階級的等級下限 */
 export interface QuestXpRules { per_rank_level: number; kinds: string[] }
-const townQuestsData = townQuestsJson as unknown as { per_town: number; refresh_days: number; quest_xp?: QuestXpRules; templates: TownQuestTemplate[]; material_quests: MaterialQuestRules; deadline_days?: QuestDeadlineRules }
+const townQuestsData = townQuestsJson as unknown as {
+  per_town: number
+  refresh_days: number
+  quest_xp?: QuestXpRules
+  templates: TownQuestTemplate[]
+  material_quests: MaterialQuestRules
+  deadline_days?: QuestDeadlineRules
+  bonus_rewards: { blueprint_chance: number; base_price_cc: Record<GuildRank, [number, number]> }
+}
 export const materialQuestRules = townQuestsData.material_quests
+export const questBonusRules = townQuestsData.bonus_rewards
 export const questDeadlineRules: QuestDeadlineRules | undefined = townQuestsData.deadline_days
 export const townQuestsPerTown = townQuestsData.per_town
 export const townQuestsRefreshDays = townQuestsData.refresh_days

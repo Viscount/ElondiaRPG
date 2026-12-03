@@ -23,7 +23,7 @@ import {
   rewardRange,
 } from './materialQuests'
 import { formatMoney } from './money'
-import { formatQuestReward, lockQuestTravelReward, questReward } from './questRewards'
+import { formatQuestReward, lockQuestRewards, questReward } from './questRewards'
 import { addHours, commitReport, newReportId, player, withRng } from './state'
 import type { GameState, GuildRank, Quest, Report } from './types'
 import { shortestPath } from './world'
@@ -222,7 +222,7 @@ export function canAcceptRank(state: GameState, rank: GuildRank, quest?: Pick<Qu
 function boardQuests(state: GameState): Quest[] {
   const exam = examQuest(state)
   const quests = state.quests.filter((q) => (q.giver === state.location || q === exam) && q.status !== 'completed')
-  for (const quest of quests) lockQuestTravelReward(state, quest)
+  for (const quest of quests) lockQuestRewards(state, quest)
   return quests
 }
 
@@ -293,7 +293,7 @@ export function acceptQuest(state: GameState, questId: string): Report {
   if (!quest) throw new Error('找不到這個委託')
   if (!canAcceptRank(state, quest.rank, quest)) throw new Error('公會階級不足，無法接取')
   if (isExam(quest)) acceptExam(state, quest)
-  lockQuestTravelReward(state, quest)
+  lockQuestRewards(state, quest)
   quest.status = 'accepted'
   setQuestDeadline(state, quest)
   const report = baseReport(state, 'quest', 0.5)
@@ -371,7 +371,7 @@ export function turnInQuest(state: GameState, questId: string, count?: number): 
   const most = material ? deliverable(state, quest) : quest.goal
   const n = material ? questDeliveryCount(quest, most, count) : quest.goal
   if (material && n > most) throw new Error('數量不夠')
-  lockQuestTravelReward(state, quest)
+  lockQuestRewards(state, quest)
   const pay = questReward(state, quest, n)
   quest.status = 'completed'
   if (material) quest.delivered = n
@@ -393,6 +393,10 @@ export function turnInQuest(state: GameState, questId: string, count?: number): 
   const xp = questXp(quest, n)
   if (xp > 0) effects.push({ type: 'xp', amount: xp })
   const notes = applyEffects(state, report, effects)
+  if (pay.bonus) {
+    // 額外獎勵已寫入摘要，沿用物品或圖紙的發放效果。
+    applyEffects(state, report, [pay.bonus.effect])
+  }
   if (pay.travelCc > 0) {
     report.changes.money_cc = (report.changes.money_cc ?? 0) + pay.travelCc
     ;(report.changes.money_parts ??= []).push({ amount: pay.travelCc, label: '四人往返路費' })

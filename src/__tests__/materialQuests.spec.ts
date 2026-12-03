@@ -1,15 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import Ajv2020 from 'ajv/dist/2020'
 import schema from '../../schemas/report.schema.json'
-import { economy, enemies, materialQuestRules } from '@/engine/data'
+import { economy, enemies, materialQuestRules, questBonusRules } from '@/engine/data'
+import { gearRules, gearSpecOf } from '@/engine/gear'
 import { enterLocation, gatherQty, generateLayer, goOutskirts, standOn } from '@/engine/grid'
 import { gameRule } from '@/engine/gameRules'
 import { advanceBossHunts, canTurnIn, deliverable, rankForLevel, RANK_ORDER, rewardFor, rewardRange } from '@/engine/materialQuests'
 import { locationById } from '@/engine/data'
-import { questReward } from '@/engine/questRewards'
+import { formatQuestReward, questReward } from '@/engine/questRewards'
 import { newGame, withRng } from '@/engine/state'
 import { acceptQuest, guildQuests, turnInQuest } from '@/engine/town'
 import type { GameState, Quest } from '@/engine/types'
+import { arriveAt } from './helpers/travel'
 
 const validate = new Ajv2020({ allErrors: true, strict: false }).compile(schema)
 
@@ -117,6 +119,80 @@ describe('冒險區域委託的四人往返路費', () => {
       giver: state.location, target: 'removed-dungeon', goal: 1, progress: 0, reward_cc: 80, status: 'accepted',
     }
     expect(questReward(state, oldQuest).totalCc).toBe(80)
+  })
+})
+
+describe('層主討伐的隨機額外獎勵', () => {
+  const hunt: Quest = {
+    id: 'first-hunt', title: '討伐墓穴層主', kind: 'boss_hunt', area: 'dungeon', rank: 'E',
+    giver: 'soriel', target: 'whisper_crypt', layer: 'shallow', monster: 'grave_robber_chief',
+    goal: 1, max: 3, progress: 3, reward_cc: 100, status: 'ready',
+  }
+
+  it('pays each commission for the same boss, including across guilds and old saves', () => {
+    const state = game()
+    const first = { ...hunt }
+    const second: Quest = { ...hunt, id: 'repeat-hunt', giver: 'rhineburg' }
+    state.quests.push({ ...hunt, id: 'older-hunt', status: 'completed' }, first, second)
+    state.flags['guild_first_boss_hunt:["whisper_crypt","grave_robber_chief"]'] = true
+    state.blueprints = Object.keys(gearRules.bases)
+    const firstQuote = questReward(state, first)
+    expect(firstQuote.bonus?.effect.type).toBe('gear')
+    expect(formatQuestReward(firstQuote)).toContain('討伐獎勵')
+    const report = turnInQuest(state, first.id)
+    expect(validate(report), JSON.stringify(validate.errors)).toBe(true)
+    expect(report.changes.money_cc).toBe(900)
+    expect(report.changes.items_gained).toHaveLength(1)
+    const gear = report.changes.items_gained![0]!
+    expect(gear.qty).toBe(1)
+    expect(gearSpecOf(state, gear.name)).toEqual(first.bonus_reward?.gear)
+    expect(() => turnInQuest(state, first.id)).toThrow('委託尚未完成')
+
+    const loaded = JSON.parse(JSON.stringify(state)) as GameState
+    arriveAt(loaded, 'rhineburg')
+    const repeated = turnInQuest(loaded, second.id)
+    expect(repeated.changes.money_cc).toBe(300)
+    expect(repeated.changes.items_gained).toHaveLength(1)
+  })
+
+  it('rolls different gear and blueprint rewards within each rank’s catalog range', () => {
+    const state = game()
+    for (const rank of RANK_ORDER) {
+      const [min, max] = questBonusRules.base_price_cc[rank]
+      const types = new Set<string>()
+      const bases = new Set<string>()
+      for (let i = 0; i < 30; i++) {
+        const effect = questReward(state, { ...hunt, rank, id: `hunt-${rank}-${i}` }).bonus!.effect
+        const base = effect.type === 'gear' ? effect.spec.base : effect.base
+        types.add(effect.type)
+        bases.add(base)
+        expect(gearRules.bases[base]!.price).toBeGreaterThanOrEqual(min)
+        expect(gearRules.bases[base]!.price).toBeLessThanOrEqual(max)
+      }
+      expect(types).toEqual(new Set(['gear', 'blueprint']))
+      expect(bases.size).toBeGreaterThan(1)
+    }
+  })
+
+  it('keeps the published roll after reloading and grants the saved gear if the blueprint was acquired', () => {
+    const state = game()
+    const offers = Array.from({ length: 30 }, (_, i): Quest => ({
+      ...hunt, id: `blueprint-hunt-${i}`, rank: 'D', progress: 0, status: 'available',
+    }))
+    const q = offers.find((offer) => questReward(state, offer).bonus?.effect.type === 'blueprint')!
+    state.quests.push(q)
+    state.guild!.rank = 'D'
+    const quote = questReward(state, q)
+    expect(acceptQuest(state, q.id).outcome.summary).toContain(formatQuestReward(quote))
+    const loaded = JSON.parse(JSON.stringify(state)) as GameState
+    const reloadedQuest = loaded.quests.find((quest) => quest.id === q.id)!
+    expect(questReward(loaded, reloadedQuest)).toEqual(quote)
+    loaded.blueprints = [q.bonus_reward!.blueprint!]
+    advanceBossHunts(loaded, q.target, [q.monster!])
+    expect(questReward(loaded, reloadedQuest).bonus?.effect).toEqual({ type: 'gear', spec: q.bonus_reward!.gear })
+    const report = turnInQuest(loaded, q.id)
+    expect(gearSpecOf(loaded, report.changes.items_gained![0]!.name)).toEqual(q.bonus_reward!.gear)
+    expect(loaded.blueprints).toEqual([q.bonus_reward!.blueprint])
   })
 })
 
