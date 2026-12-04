@@ -15,7 +15,9 @@ import {
 } from '@/narrator/sceneInfo'
 import { useGame } from './game'
 import { useImageSettings } from './image'
-import { currentPortraitBlob, idbDelete, idbGet, idbKeys, idbPut, portraitKey, usePortraits, type PortraitRecord } from './portraits'
+import { currentPortraitBlob, idbDelete, idbGet, idbKeys, isSideKey, portraitKey, usePortraits, type PortraitRecord } from './portraits'
+import { editInstruction, TWEAKS, TWEAK_TEXT_STRENGTH, type TweakPreset } from '@/narrator/tweaks'
+import { appendPrompt } from '@/narrator/mossLayout'
 import { useSettings } from './settings'
 import type { ImageServiceId } from '@/narrator/imageInfo'
 
@@ -38,6 +40,16 @@ export interface SceneJob {
   /** 生圖的進度：畫好幾張、共幾張 */
   done?: number
   total?: number
+}
+
+/** 日誌插圖的微調：小幅變化、修正崩壞（表情類的是形象圖用的），或寫一句想改什麼 */
+export const SCENE_TWEAKS: Record<string, TweakPreset> = { variation: TWEAKS.variation!, fix: TWEAKS.fix! }
+
+/** 一張插圖的記錄裡，換一版時要留著的欄位（分鏡、位置、多角色提示、魔物娘） */
+export function sceneExtra(rec: SceneRecord | undefined): Partial<SceneRecord> {
+  if (!rec) return {}
+  const { plan, after, anchor, characters, girls } = rec
+  return { ...(plan ? { plan } : {}), ...(after !== undefined ? { after } : {}), ...(anchor !== undefined ? { anchor } : {}), ...(characters ? { characters } : {}), ...(girls ? { girls } : {}) }
 }
 
 /** 一則日誌的插圖的 key（以前的整則插圖就是這個；分段插圖在後面加 #n） */
@@ -82,7 +94,8 @@ export const useScenes = defineStore('scenes', () => {
     scanned = stamp
     for (const k of Object.keys(urls.value)) show(k, undefined)
     try {
-      for (const key of (await idbKeys()).filter((k) => k.startsWith(`${seed}:@scene:`))) show(key, await idbGet<SceneRecord>(key))
+      // 各版（key~時間）不是一張插圖
+      for (const key of (await idbKeys()).filter((k) => k.startsWith(`${seed}:@scene:`) && !isSideKey(k))) show(key, await idbGet<SceneRecord>(key))
     } catch {
       // 讀不到就當作沒有
     }
@@ -116,9 +129,16 @@ export const useScenes = defineStore('scenes', () => {
     return m
   }
 
+  /** 刪掉一張插圖（連同各版） */
   async function remove(key: string) {
     await idbDelete(key)
+    for (const k of (await idbKeys().catch(() => [] as string[])).filter((x) => x.startsWith(`${key}~`))) await idbDelete(k)
     show(key, undefined)
+  }
+
+  /** 重新讀這一張（換了一版之後） */
+  async function refresh(key: string) {
+    show(key, await idbGet<SceneRecord>(key))
   }
 
   function cancel(key: string) {
@@ -160,7 +180,8 @@ export const useScenes = defineStore('scenes', () => {
       blob: out.blob, prompt, service, plan, ...(spot ?? {}), ...(composed.characters ? { characters: composed.characters } : {}), ...(girls ? { girls } : {}),
       ...(out.seed !== undefined ? { seed: out.seed } : {}), from: 'generate', time: Date.now(),
     }
-    await idbPut(key, rec)
+    // 成為新的一版（重畫之前的那張留在各版裡，可以翻回去）
+    await portraits.addVersion(key, rec, true)
     show(key, rec)
   }
 
@@ -284,6 +305,51 @@ export const useScenes = defineStore('scenes', () => {
   }
 
   /**
+   * 微調這一張：以它為底重畫（構圖不變）。preset 是 SCENE_TWEAKS 的一個；text 是想改什麼（英文效果最好，
+   * NovelAI 只看得懂英文標籤），接在提示詞後面；ChatGPT 照文字指示改圖。成為新的一版、換成這張
+   */
+  async function tweak(state: GameState, key: string, preset: string, text = '') {
+    if (jobs.value[key] && jobs.value[key]!.stage !== 'error') return
+    const base = key.split('#')[0]!
+    if (base !== key && jobs.value[base] && jobs.value[base]!.stage !== 'error') return
+    const controller = new AbortController()
+    controllers.set(key, controller)
+    jobs.value[key] = { stage: 'image' }
+    try {
+      const rec = await idbGet<SceneRecord>(key)
+      if (!rec?.blob) throw new Error('這張插圖不見了')
+      const image = useImageSettings()
+      const portraits = usePortraits()
+      const service = (rec.service as ImageServiceId | undefined) ?? image.sceneService(false)
+      if (!image.ready(service)) throw new Error('插圖生成還沒設定好（⚙️ 設定 → 🎨 插圖生成）')
+      const p = SCENE_TWEAKS[preset]
+      const change = text.trim()
+      const prompt = service === 'openai'
+        ? editInstruction([p?.add, change].filter(Boolean).join(', '))
+        : appendPrompt(rec.prompt ?? rec.plan?.scene ?? '', p?.add, change)
+      const strength = change ? TWEAK_TEXT_STRENGTH : p?.strength ?? 0.4
+      const negative = [image.negativeFor(service), rec.girls ? GIRL_SCENE_NEGATIVE : '', p?.negative ?? ''].filter((x) => x.trim()).join(', ') || undefined
+      const out = await portraits.render(service, {
+        prompt, signal: controller.signal, ...image.sizeFor(service, true), init: await portraits.initFrom(rec.blob, service, strength, undefined, true),
+        ...(negative ? { negative } : {}), ...(rec.characters ? { characters: rec.characters } : {}),
+      }, key)
+      const note = [p && preset !== 'variation' ? p.label : '', change].filter(Boolean).join('・') || (p?.label ?? '')
+      const next: SceneRecord = {
+        ...sceneExtra(rec), blob: out.blob, prompt, service, ...(out.seed !== undefined ? { seed: out.seed } : {}),
+        ...(negative ? { negative } : {}), from: 'tweak', note, time: Date.now(),
+      }
+      await portraits.addVersion(key, next, true)
+      show(key, next)
+      delete jobs.value[key]
+    } catch (e) {
+      if (controller.signal.aborted) delete jobs.value[key]
+      else jobs.value[key] = { stage: 'error', error: e instanceof Error ? e.message : String(e) }
+    } finally {
+      controllers.delete(key)
+    }
+  }
+
+  /**
    * 正文第一次寫完時自動生成（⚙️ 設定 → 圖像 → 日誌插圖的「自動生成」）：自動分段。
    * 沒有設定好、已經有圖或正在畫時什麼都不做，也不顯示錯誤；沒有正文的日誌不會走到這裡。
    */
@@ -328,5 +394,5 @@ export const useScenes = defineStore('scenes', () => {
     await generate(state, report, { after: [...keep.keys(), last], ...(from !== undefined ? { from } : {}) })
   }
 
-  return { urls, plans, spots, jobs, busy, scan, keysOf, layout, validSpots, generate, redraw, auto, autoContinued, remove, cancel, clearError }
+  return { urls, plans, spots, jobs, busy, scan, keysOf, layout, validSpots, generate, redraw, tweak, auto, autoContinued, remove, refresh, cancel, clearError }
 })

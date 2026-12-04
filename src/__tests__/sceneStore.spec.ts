@@ -7,6 +7,7 @@ import type { Report } from '@/engine/types'
 import { useGame } from '@/stores/game'
 import { useImageSettings } from '@/stores/image'
 import { sceneKey, useScenes } from '@/stores/scenes'
+import { usePortraits } from '@/stores/portraits'
 import { useSettings } from '@/stores/settings'
 import { renderImage } from '@/narrator/imageProviders'
 import { setMonsterGirl } from '@/engine/content'
@@ -22,6 +23,11 @@ vi.mock('@/narrator/providers', () => ({
     return replies.shift() ?? '{}'
   }),
   streamNarration: vi.fn(async function* () { yield '' }),
+}))
+// 以圖生圖的底圖縮放要瀏覽器的 createImageBitmap：測試直接用原圖
+vi.mock('@/narrator/imageUtils', async (orig) => ({
+  ...(await orig<typeof import('@/narrator/imageUtils')>()),
+  fitImage: async (b: Blob) => b,
 }))
 let renders = 0
 vi.mock('@/narrator/imageProviders', async (orig) => ({
@@ -185,5 +191,52 @@ describe('segmented illustrations', () => {
     expect(t.scenes.urls[key]).not.toBe(url)
     expect(t.scenes.plans[key]?.scene).toBe('door')
     expect(t.scenes.layout(t.base, paragraphs()).inline[0]).toEqual([key])
+  })
+
+  it('keeps every version: redraw and tweak add one, you can switch back, and the spot stays', async () => {
+    const t = setup()
+    replies.push(JSON.stringify({ images: [img(1, 'door')] }))
+    await t.scenes.generate(t.game.state!, t.report)
+    const key = t.scenes.keysOf(t.base)[0]!
+    const portraits = usePortraits()
+    await t.scenes.redraw(t.game.state!, key)
+    // 微調：以這張為底重畫，寫的字接在提示詞後面，用橫的尺寸
+    const calls = vi.mocked(renderImage).mock.calls
+    await t.scenes.tweak(t.game.state!, key, 'fix', 'rain')
+    expect(t.scenes.jobs[key]?.error).toBeUndefined()
+    const last = calls.at(-1)![2]
+    expect(last.init?.strength).toBeGreaterThan(0)
+    expect(last.prompt).toContain('rain')
+    expect(last.width).toBeGreaterThan(last.height!)
+    const list = await portraits.loadVersions(key, false)
+    expect(list.map((v) => v.from)).toEqual(['generate', 'generate', 'tweak'])
+    // 換回第一版：位置與分鏡跟著那一版
+    await portraits.useVersion(key, list[0]!.vkey)
+    await t.scenes.refresh(key)
+    expect(t.scenes.plans[key]?.scene).toBe('door')
+    expect(t.scenes.layout(t.base, paragraphs()).inline[0]).toEqual([key])
+    // 各版不算一張插圖；刪掉插圖時各版一起刪
+    await t.scenes.remove(key)
+    expect(await portraits.loadVersions(key, false)).toEqual([])
+  })
+
+  it('advanced: a new version from an edited prompt keeps the plan and the spot, and does not replace the shown one', async () => {
+    const t = setup()
+    replies.push(JSON.stringify({ images: [img(2, 'night')] }))
+    await t.scenes.generate(t.game.state!, t.report)
+    const key = t.scenes.keysOf(t.base)[0]!
+    const portraits = usePortraits()
+    await portraits.load(key)
+    const shown = t.scenes.urls[key]
+    const { sceneExtra } = await import('@/stores/scenes')
+    const { idbGet } = await import('@/stores/portraits')
+    const rec = await idbGet<Parameters<typeof sceneExtra>[0]>(key)
+    const vkey = await portraits.studioGenerate(key, { prompt: 'night, lanterns' }, { service: 'novelai', landscape: true, extra: sceneExtra(rec) })
+    expect(vkey).toBeTruthy()
+    expect(t.scenes.urls[key]).toBe(shown)
+    await portraits.useVersion(key, vkey!)
+    await t.scenes.refresh(key)
+    expect(t.scenes.plans[key]?.scene).toBe('night')
+    expect(t.scenes.layout(t.base, paragraphs()).inline[1]).toEqual([key])
   })
 })

@@ -4,7 +4,9 @@ import { imageServiceInfo } from '@/narrator/imageInfo'
 import { canvasBlob } from '@/narrator/imageUtils'
 import { useGame } from '@/stores/game'
 import { useImageSettings } from '@/stores/image'
-import { portraitKey, usePortraits, type PortraitVersion } from '@/stores/portraits'
+import { idbGet, portraitKey, usePortraits, type PortraitVersion } from '@/stores/portraits'
+import { sceneExtra, useScenes, type SceneRecord } from '@/stores/scenes'
+import type { ImageServiceId } from '@/narrator/imageInfo'
 import { queueText, useImageQueue } from '@/stores/imageQueue'
 import AppDialog from './AppDialog.vue'
 import GameIcon from './ui/GameIcon.vue'
@@ -13,18 +15,29 @@ import GameIcon from './ui/GameIcon.vue'
 // - 提示詞：改預處理前的描述（重新預處理）或直接改送出的提示詞重送；負面提示詞、種子
 // - 以圖生圖：選底圖（某一版或上傳）、重繪強度、整張重繪或塗遮罩局部重繪
 // 生成的圖都是新的一版，不會換掉目前的形象圖；按「設為形象圖」才換。見 docs/PORTRAITS.md 第 6 節
-const props = defineProps<{ id: string; name: string }>()
+// sceneKey：改成日誌插圖的進階（第 7.1 節）：沒有預處理前的描述（提示詞是分鏡組出來的），用那張圖的服務、橫的尺寸
+const props = defineProps<{ id?: string; name: string; sceneKey?: string }>()
 const emit = defineEmits<{ close: [] }>()
 const game = useGame()
 const image = useImageSettings()
 const portraits = usePortraits()
+const scenes = useScenes()
 const s = computed(() => game.state!)
-const key = computed(() => portraitKey(s.value, props.id))
+const scene = computed(() => !!props.sceneKey)
+const key = computed(() => props.sceneKey ?? portraitKey(s.value, props.id ?? ''))
 const job = computed(() => portraits.jobs[key.value])
 const busy = computed(() => !!job.value && job.value.stage !== 'error')
-const service = computed(() => image.service)
+/** 日誌插圖：目前這張的記錄（服務、分鏡與位置要跟著新的版本） */
+const sceneRec = ref<SceneRecord | undefined>()
+const service = computed<ImageServiceId>(() => (scene.value ? (sceneRec.value?.service as ImageServiceId | undefined) ?? image.sceneService(false) : image.service))
 const openai = computed(() => service.value === 'openai')
-const pre = computed(() => image.preprocessorFor())
+const pre = computed(() => image.preprocessorFor(service.value))
+const ready = computed(() => image.ready(service.value))
+const size = computed(() => image.sizeFor(service.value, scene.value))
+/** 日誌插圖的生成要帶的：服務、橫的尺寸、分鏡與位置、NovelAI 的多角色提示 */
+const sceneOpts = () => (scene.value
+  ? { service: service.value, landscape: true, extra: sceneExtra(sceneRec.value), ...(sceneRec.value?.characters ? { request: { characters: sceneRec.value.characters } } : {}) }
+  : {})
 
 const versions = computed(() => portraits.versions[key.value] ?? [])
 const currentTime = computed(() => portraits.records[key.value]?.time)
@@ -48,6 +61,7 @@ function fillFrom(v: PortraitVersion | undefined) {
   if (seedMode.value === 'same' && v?.seed === undefined) seedMode.value = 'random'
 }
 function safeDescribe(): string {
+  if (scene.value || !props.id) return ''
   try {
     return portraits.describe(s.value, props.id)
   } catch {
@@ -56,6 +70,7 @@ function safeDescribe(): string {
 }
 
 onMounted(async () => {
+  if (scene.value) sceneRec.value = await idbGet<SceneRecord>(key.value).catch(() => undefined)
   await portraits.load(key.value)
   const list = await portraits.loadVersions(key.value).catch(() => [])
   selected.value = list.find((v) => v.time === currentTime.value)?.vkey ?? list.at(-1)?.vkey ?? ''
@@ -101,10 +116,11 @@ async function fromSemantic() {
 }
 async function fromPrompt() {
   portraits.clearError(key.value)
-  await done(await portraits.studioGenerate(key.value, { prompt: prompt.value, negative: negative.value, ...(seedOf()) }))
+  await done(await portraits.studioGenerate(key.value, { prompt: prompt.value, negative: negative.value, ...(seedOf()) }, sceneOpts()))
 }
 const seedOf = () => { const n = seed(); return n === undefined ? {} : { seed: n } }
 function resetDescription() {
+  if (!props.id) return
   try {
     semantic.value = portraits.baseDescription(s.value, props.id)
   } catch (e) {
@@ -204,7 +220,7 @@ async function img2img() {
   const base = baseKind.value === 'file' && baseFile.value
     ? { file: baseFile.value, strength: strength.value, ...(mask ? { mask } : {}) }
     : { vkey: baseVkey.value, strength: strength.value, ...(mask ? { mask } : {}) }
-  await done(await portraits.studioGenerate(key.value, { prompt: prompt.value, negative: negative.value, ...(seedOf()), base }))
+  await done(await portraits.studioGenerate(key.value, { prompt: prompt.value, negative: negative.value, ...(seedOf()), base }, sceneOpts()))
 }
 
 // ---- 各版 ----
@@ -213,7 +229,12 @@ function pick(vkey: string) {
   if (tab.value === 'img2img' && baseKind.value === 'version') baseVkey.value = vkey
 }
 async function makeCurrent() {
-  if (sel.value) await portraits.useVersion(key.value, sel.value.vkey)
+  if (!sel.value) return
+  await portraits.useVersion(key.value, sel.value.vkey)
+  if (scene.value) {
+    await scenes.refresh(key.value)
+    sceneRec.value = await idbGet<SceneRecord>(key.value).catch(() => undefined)
+  }
 }
 async function removeSelected() {
   if (!sel.value || !confirm('刪除這一版？')) return
@@ -243,19 +264,19 @@ const support = computed(() => ({
 </script>
 
 <template>
-  <AppDialog :open="true" :title="`${name} 的形象圖`" icon="image" width="1120px" @close="emit('close')">
+  <AppDialog :open="true" :title="scene ? name : `${name} 的形象圖`" icon="image" width="1120px" @close="emit('close')">
     <template #head><span class="tag">{{ imageServiceInfo(service).name }}<template v-if="pre"> · {{ pre.name }}</template></span></template>
-    <div class="studio">
+    <div class="studio" :class="{ wide: scene }">
       <div class="left">
         <div class="art">
           <img v-if="shownUrl" :src="shownUrl" alt="" />
           <div v-else class="empty muted"><GameIcon name="image" :size="40" /></div>
           <canvas
-            v-show="tab === 'img2img' && maskMode && shownUrl" ref="maskEl" class="mask" width="512" height="768"
+            v-show="tab === 'img2img' && maskMode && shownUrl" ref="maskEl" class="mask" :width="scene ? 768 : 512" :height="scene ? 512 : 768"
             @pointerdown="down" @pointermove="paint" @pointerup="up" @pointerleave="up"
           />
           <span v-if="tab === 'img2img'" class="badge tag">底圖{{ maskMode ? '・塗遮罩' : '' }}</span>
-          <span v-else-if="sel" class="badge tag">v{{ versions.indexOf(sel) + 1 }}{{ sel.time === currentTime ? '・★ 形象圖' : '' }}</span>
+          <span v-else-if="sel" class="badge tag">v{{ versions.indexOf(sel) + 1 }}{{ sel.time === currentTime ? (scene ? '・★ 目前的插圖' : '・★ 形象圖') : '' }}</span>
         </div>
         <div v-if="tab === 'img2img' && maskMode" class="row small brushbar">
           <span class="seg"><button :class="{ on: !erasing }" @click="erasing = false">塗遮罩</button><button :class="{ on: erasing }" @click="erasing = true">擦掉</button></span>
@@ -274,7 +295,7 @@ const support = computed(() => ({
           v{{ versions.indexOf(sel) + 1 }}・{{ FROM[sel.from ?? 'generate'] }}{{ sel.note ? `（${sel.note}）` : '' }}・{{ sel.service ?? '' }}{{ sel.seed !== undefined ? `・種子 ${sel.seed}` : '' }}<br />{{ when(sel.time) }}
         </p>
         <div class="row">
-          <button class="small primary" :disabled="!sel || sel.time === currentTime" @click="makeCurrent">★ 設為形象圖</button>
+          <button class="small primary" :disabled="!sel || sel.time === currentTime" @click="makeCurrent">{{ scene ? '★ 用這張' : '★ 設為形象圖' }}</button>
           <a v-if="sel" class="small dl" :href="portraits.versionUrls[sel.vkey]" :download="`${name}-v${versions.indexOf(sel) + 1}.png`"><GameIcon name="download" :size="13" /> 下載</a>
           <button class="small danger" :disabled="!sel || sel.time === currentTime" @click="removeSelected">刪除這版</button>
         </div>
@@ -291,7 +312,7 @@ const support = computed(() => ({
         </div>
 
         <template v-if="tab === 'prompt'">
-          <section class="step">
+          <section v-if="!scene" class="step">
             <h4><span class="n">1</span>預處理前的描述<span class="r muted small">依「形象插圖提示詞模板」＋角色資料組成</span></h4>
             <textarea v-model="semantic" rows="7" />
             <div class="row small">
@@ -301,13 +322,13 @@ const support = computed(() => ({
             </div>
             <div class="row">
               <button v-if="pre" class="small" :disabled="busy || !semantic.trim()" @click="onlyPreprocess">只預處理（不生圖）</button>
-              <button class="small primary" :disabled="busy || !semantic.trim() || !image.ready()" @click="fromSemantic">{{ pre ? '預處理並生圖' : '用描述生圖' }} ▶</button>
+              <button class="small primary" :disabled="busy || !semantic.trim() || !ready" @click="fromSemantic">{{ pre ? '預處理並生圖' : '用描述生圖' }} ▶</button>
               <span class="small muted">→ 新的一版{{ pre ? '；下面的提示詞會換成新的' : '' }}</span>
             </div>
           </section>
-          <div class="flow small">{{ pre ? `⬇ 預處理：${pre.name}（「插圖提示詞預處理」的模型來源）` : '⬇ 這個服務不預處理：描述直接送出' }}</div>
+          <div v-if="!scene" class="flow small">{{ pre ? `⬇ 預處理：${pre.name}（「插圖提示詞預處理」的模型來源）` : '⬇ 這個服務不預處理：描述直接送出' }}</div>
           <section class="step">
-            <h4><span class="n">2</span>送出的提示詞<span class="r muted small">直接改這裡就不會再經過預處理</span></h4>
+            <h4><span class="n">{{ scene ? 1 : 2 }}</span>送出的提示詞<span class="r muted small">{{ scene ? '分鏡組出來的；改這裡直接重送' : '直接改這裡就不會再經過預處理' }}</span></h4>
             <textarea v-model="prompt" rows="4" :placeholder="pre ? '按「只預處理」或選一版生成過的，這裡會出現送出的提示詞' : '直接寫要送出的提示詞'" />
             <details v-if="!openai" class="small" open>
               <summary>負面提示詞（這次）</summary>
@@ -325,10 +346,10 @@ const support = computed(() => ({
               <span class="muted">（固定種子只改幾個詞＝同一張圖的微調）</span>
             </div>
             <div class="row end">
-              <button class="small primary" :disabled="busy || !prompt.trim() || !image.ready()" @click="fromPrompt">直接用這段生圖 ▶</button>
+              <button class="small primary" :disabled="busy || !prompt.trim() || !ready" @click="fromPrompt">直接用這段生圖 ▶</button>
             </div>
           </section>
-          <p class="note small muted">生成的圖都是新的一版，不會換掉目前的形象圖；按「★ 設為形象圖」才換。每個角色保留最近 8 版（形象圖那版不會被擠掉）。</p>
+          <p class="note small muted">{{ scene ? '生成的圖都是新的一版，不會換掉日誌裡這張；按「★ 用這張」才換。每張插圖保留最近 8 版（目前那版不會被擠掉）。' : '生成的圖都是新的一版，不會換掉目前的形象圖；按「★ 設為形象圖」才換。每個角色保留最近 8 版（形象圖那版不會被擠掉）。' }}</p>
         </template>
 
         <template v-else>
@@ -337,14 +358,14 @@ const support = computed(() => ({
             <div class="row small">
               <label><input v-model="baseKind" type="radio" value="version" /> 版本
                 <select v-model="baseVkey" :disabled="baseKind !== 'version'">
-                  <option v-for="(v, i) in versions" :key="v.vkey" :value="v.vkey">v{{ i + 1 }}{{ v.time === currentTime ? '（★ 形象圖）' : '' }}</option>
+                  <option v-for="(v, i) in versions" :key="v.vkey" :value="v.vkey">v{{ i + 1 }}{{ v.time === currentTime ? (scene ? '（★ 目前的）' : '（★ 形象圖）') : '' }}</option>
                 </select>
               </label>
               <label><input v-model="baseKind" type="radio" value="file" :disabled="!baseFile" /> 上傳的圖片</label>
               <button class="small" @click="fileInput?.click()"><GameIcon name="upload" :size="13" /> 選檔案…</button>
               <input ref="fileInput" type="file" accept="image/*" hidden @change="onFile" />
             </div>
-            <p class="small muted">底圖會縮放、裁切成目前的出圖尺寸（{{ image.sizeFor().width }} × {{ image.sizeFor().height }}）。</p>
+            <p class="small muted">底圖會縮放、裁切成目前的出圖尺寸（{{ size.width }} × {{ size.height }}）。</p>
           </section>
           <section class="step">
             <h4><span class="n">2</span>怎麼改</h4>
@@ -366,7 +387,7 @@ const support = computed(() => ({
               </span>
             </div>
             <div class="row end">
-              <button class="small primary" :disabled="busy || !prompt.trim() || !baseUrl || !image.ready()" @click="img2img">以圖生圖 ▶</button>
+              <button class="small primary" :disabled="busy || !prompt.trim() || !baseUrl || !ready" @click="img2img">以圖生圖 ▶</button>
             </div>
           </section>
           <p class="note small muted">{{ support }}</p>
@@ -416,8 +437,12 @@ textarea { width: 100%; font-size: 0.82rem; line-height: 1.45; font-family: ui-m
 .range { width: 200px; }
 .brushbar input[type='range'] { width: 90px; }
 .note { margin: 0; }
+/* 日誌插圖：橫的 */
+.studio.wide { grid-template-columns: 420px minmax(0, 1fr); }
+.studio.wide .art { width: 420px; aspect-ratio: 3 / 2; }
+.studio.wide .thumb { width: 72px; height: 48px; }
 @media (max-width: 860px) {
-  .studio { grid-template-columns: 1fr; }
-  .art { width: 100%; max-width: 320px; }
+  .studio, .studio.wide { grid-template-columns: 1fr; }
+  .art, .studio.wide .art { width: 100%; max-width: 420px; }
 }
 </style>

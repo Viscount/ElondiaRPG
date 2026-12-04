@@ -153,34 +153,15 @@ function fromDataUrl(url: string): Blob {
   return new Blob([bytes], { type: m[1] })
 }
 
-/** 一般模式的微調：選一個（或自己寫一句），以目前的圖為底重畫 */
-export interface TweakPreset {
-  label: string
-  /** 重繪強度 */
-  strength: number
-  /** 加在提示詞後面的英文（標籤或短語） */
-  add: string
-  /** 另外加進負面提示詞 */
-  negative?: string
-}
+export { editInstruction, TWEAKS, TWEAK_TEXT_STRENGTH, type TweakPreset } from '@/narrator/tweaks'
+import { editInstruction, TWEAKS, TWEAK_TEXT_STRENGTH } from '@/narrator/tweaks'
 
-export const TWEAKS: Record<string, TweakPreset> = {
-  variation: { label: '小幅變化', strength: 0.35, add: '' },
-  smile: { label: '微笑', strength: 0.5, add: 'smile, happy' },
-  shy: { label: '害羞', strength: 0.5, add: 'blush, shy, embarrassed' },
-  angry: { label: '生氣', strength: 0.5, add: 'angry, frown' },
-  sad: { label: '難過', strength: 0.5, add: 'sad, teary eyes' },
-  fix: { label: '修正崩壞', strength: 0.3, add: 'detailed face, detailed hands', negative: 'bad hands, bad anatomy, deformed, extra fingers' },
-}
-/** 自己寫想改什麼時的重繪強度 */
-export const TWEAK_TEXT_STRENGTH = 0.55
-
-/** OpenAI 的改圖是照文字指示改：把微調寫成指示 */
-export function editInstruction(change: string): string {
-  return [
-    change ? `Edit this image: ${change}.` : 'Redraw this image with small natural variations.',
-    'Keep the same character, face, hairstyle, outfit, art style and composition.',
-  ].join(' ')
+/** 進階生成的對象不是形象圖時（日誌插圖）：用哪個服務、橫的尺寸、記錄裡要留著的欄位、請求另外帶的 */
+export interface StudioOptions {
+  service?: ImageServiceId
+  landscape?: boolean
+  extra?: Record<string, unknown>
+  request?: Partial<ImageRequest>
 }
 
 /** 進階模式的一次生成 */
@@ -259,8 +240,11 @@ export const usePortraits = defineStore('portraits', () => {
 
   // ---- 各版 ----
 
-  /** 讀出這個角色的各版；舊資料只有目前的圖時，把它補成第一版 */
-  async function loadVersions(key: string): Promise<PortraitVersion[]> {
+  /**
+   * 讀出這個角色（或這張日誌插圖）的各版；舊資料只有目前的圖時，把它補成第一版。
+   * capture 是 false 時不補（日誌卡片只是顯示，不要每張插圖都在資料庫多存一份）
+   */
+  async function loadVersions(key: string, capture = true): Promise<PortraitVersion[]> {
     const prefix = `${key}~`
     const keys = (await idbKeys()).filter((k) => k.startsWith(prefix))
     const list: PortraitVersion[] = []
@@ -271,7 +255,7 @@ export const usePortraits = defineStore('portraits', () => {
       list.push({ ...meta, vkey })
       if (!versionUrls.value[vkey]) versionUrls.value[vkey] = URL.createObjectURL(blob)
     }
-    const current = await idbGet<PortraitRecord>(key)
+    const current = capture ? await idbGet<PortraitRecord>(key) : undefined
     if (current?.blob && !list.some((v) => v.time === current.time)) {
       const vkey = versionKey(key, current.time)
       await idbPut(vkey, current)
@@ -498,9 +482,9 @@ export const usePortraits = defineStore('portraits', () => {
     autoPortraits(state, [id])
   }
 
-  /** 以圖生圖的底圖：縮放成這個服務的尺寸 */
-  async function initFrom(blob: Blob, service: ImageServiceId, strength: number, mask?: Blob): Promise<ImageInit> {
-    const { width, height } = useImageSettings().sizeFor(service)
+  /** 以圖生圖的底圖：縮放成這個服務的尺寸（landscape：日誌插圖用橫的） */
+  async function initFrom(blob: Blob, service: ImageServiceId, strength: number, mask?: Blob, landscape = false): Promise<ImageInit> {
+    const { width, height } = useImageSettings().sizeFor(service, landscape)
     return { image: await fitImage(blob, width, height), strength, ...(mask ? { mask: await fitImage(mask, width, height) } : {}) }
   }
 
@@ -547,10 +531,13 @@ export const usePortraits = defineStore('portraits', () => {
     return withJob(key, { stage: 'tags', semantic }, async (signal) => preprocess(semantic, service, signal))
   }
 
-  /** 進階：照玩家改過的描述或提示詞生成；成為新的一版，不換掉目前的形象圖（回傳新版的 vkey） */
-  async function studioGenerate(key: string, req: StudioRequest): Promise<string | undefined> {
+  /**
+   * 進階：照玩家改過的描述或提示詞生成；成為新的一版，不換掉目前的圖（回傳新版的 vkey）。
+   * opts：日誌插圖用（那張圖的服務、橫的尺寸、記錄裡要留著的分鏡與位置）
+   */
+  async function studioGenerate(key: string, req: StudioRequest, opts: StudioOptions = {}): Promise<string | undefined> {
     const image = useImageSettings()
-    const service = image.service
+    const service = opts.service ?? image.service
     return withJob(key, { stage: req.prompt ? 'image' : 'tags', ...(req.semantic ? { semantic: req.semantic } : {}) }, async (signal, step) => {
       if (!image.ready(service)) throw new Error('插圖生成還沒設定好（⚙️ 設定 → 🎨 插圖生成）')
       const semantic = req.prompt ? undefined : req.semantic?.trim()
@@ -561,13 +548,15 @@ export const usePortraits = defineStore('portraits', () => {
       if (req.base) {
         const blob = req.base.file ?? (req.base.vkey ? await versionBlob(req.base.vkey) : undefined)
         if (!blob) throw new Error('要選一張底圖')
-        init = await initFrom(blob, service, req.base.strength, req.base.mask)
+        init = await initFrom(blob, service, req.base.strength, req.base.mask, opts.landscape)
       }
       const negative = req.negative?.trim()
       const out = await render(service, {
         prompt, signal, ...(negative ? { negative } : {}), ...(req.seed !== undefined ? { seed: req.seed } : {}), ...(init ? { init } : {}),
+        ...(opts.landscape ? image.sizeFor(service, true) : {}), ...(opts.request ?? {}),
       }, key)
       return addVersion(key, {
+        ...(opts.extra ?? {}),
         blob: out.blob, prompt, ...(semantic && semantic !== prompt ? { semantic } : {}), service, ...(out.seed !== undefined ? { seed: out.seed } : {}),
         ...(negative ? { negative } : {}), from: 'studio', ...(init ? { note: init.mask ? '局部重繪' : '以圖生圖' } : {}), time: Date.now(),
       }, false)
@@ -634,7 +623,7 @@ export const usePortraits = defineStore('portraits', () => {
   return {
     urls, records, jobs, versions, versionUrls, descs, imported,
     load, upload, remove, describe, baseDescription, setDescription, generate, autoPortraits, retire, tweak, preprocessOnly, studioGenerate,
-    loadVersions, useVersion, removeVersion, removeCurrent, versionBlob, preprocess, render, withJob,
+    loadVersions, addVersion, useVersion, removeVersion, removeCurrent, versionBlob, preprocess, render, withJob, initFrom,
     cancel, clearError, countFor, exportFor, importFor, pruneExcept,
   }
 })
