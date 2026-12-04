@@ -205,3 +205,23 @@ describe('帶出門、回家住下', () => {
     expect(state.party.find((m) => m.id === adv.id)?.name).toBe(adv.name)
   })
 })
+
+describe('待在地標的人', () => {
+  it('可以請他搬進來（不算顧店）；請來當家僕照樣不行，寫出他離不開的地方', async () => {
+    const { npcRecord } = await import('@/engine/npcs')
+    const { staffInviteRefusal } = await import('@/engine/staff')
+    const { tiedTo } = await import('@/engine/population')
+    const state = game()
+    moveIn(state, 1)
+    // 玩家回報：太后（溫懿，待在太妃宮的普通人）親密度滿了，「邀請他搬進來」卻說要顧店
+    const rec = npcRecord(state, 'npc_yh_wen_yi')!
+    ensureRelationship(state, rec)
+    setAffinity(state, rec.id, 100)
+    expect(tiedTo(rec)).toMatchObject({ kind: 'post' })
+    expect(cohabitRefusal(state, rec.id)).toBeUndefined()
+    expect(staffInviteRefusal(state, rec.id)).toContain('得待在')
+    // 真的顧店的人照舊不行
+    const shop = { ...rec, id: 'keeper_soriel_general', landmark: undefined }
+    expect(tiedTo(shop)).toEqual({ kind: 'shop' })
+  })
+})

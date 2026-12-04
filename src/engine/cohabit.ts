@@ -8,9 +8,9 @@
 import { homeRules, itemDef, locationById, tagDcMod, type Degree } from './data'
 import { currentArea } from './grid'
 import { homeReport, ownHomeOfArea, residents } from './homes'
-import { npcKind, npcRecord, npcSpot, registerNpc } from './npcs'
+import { npcKind, npcRecord, registerNpc } from './npcs'
 import { addAffinity, assertFree, gainCondition, isBound, joinParty, partyMax, partyRoom, pcOf } from './party'
-import { isUnhireable, presentHere } from './population'
+import { isUnhireable, presentHere, tiedTo } from './population'
 import { activeRoomAt } from './rooms'
 import { addMemory, setAffinity } from './social'
 import { commitReport } from './state'
@@ -92,10 +92,10 @@ export function cohabitHome(state: GameState): Home | undefined {
   return Object.values(state.homes ?? {}).find((h) => h.location === state.location && ok(h))
 }
 
-/** 這個人是店主、公會職員之類得顧店的人 */
+/** 這個人是店主、公會職員之類得顧店的人；待在地標的人（太后、太妃……）可以搬進來 */
 function minds(rec: NpcRecord): boolean {
   if (rec.keeper || /^(keeper|clerk)_/.test(rec.id)) return true
-  return npcKind(rec) === 'commoner' && !rec.haunts?.length && !!npcSpot(rec)
+  return npcKind(rec) === 'commoner' && tiedTo(rec)?.kind === 'shop'
 }
 
 /** 不能請這個人搬進來的原因（沒有時可以；介面用來停用按鈕） */

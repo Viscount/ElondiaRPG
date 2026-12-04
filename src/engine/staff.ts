@@ -14,7 +14,7 @@ import { generateNpc, hashString, npcKind, npcRecord, npcSpot, registerNpc } fro
 import { addAffinity, assertFree, gainCondition, isBound } from './party'
 import { addLewd, lewdOf } from './lewd'
 import { isOwnSlave } from './ownedSlaves'
-import { buildHaunts, isUnhireable, presentHere } from './population'
+import { buildHaunts, isUnhireable, presentHere, tiedTo } from './population'
 import { Rng } from './rng'
 import { addMemory, ensureRelationship, setAffinity } from './social'
 import { commitReport, withRng } from './state'
@@ -475,7 +475,9 @@ export function staffInviteRefusal(state: GameState, id: string): string | undef
   if (npcKind(rec) !== 'commoner') return '只能請普通人（冒險者要雇用或邀請入隊）'
   if (rec.staff) return `${rec.name}已經在你家做事了`
   if (rec.cohabit) return `${rec.name}和你住在一起，不當家僕（在家時可以請他幫忙做家務）`
-  if (!rec.haunts?.length && npcSpot(rec)) return `${rec.name}得顧自己的店`
+  const tied = tiedTo(rec)
+  if (tied?.kind === 'post') return `${rec.name}得待在${tied.name}`
+  if (tied) return `${rec.name}得顧自己的店`
   if (isUnhireable(id) || rec.tags?.includes('slave') || rec.dead || rec.hostile) return `${rec.name}不會來當家僕`
   const rel = state.relationships?.[id]
   if (!rel || rel.affinity < rules().invite_affinity) return `親密度要 ${rules().invite_affinity} 以上`

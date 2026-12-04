@@ -442,6 +442,20 @@ export function isStaffNpc(rec: NpcRecord): boolean {
   return !!npcSpot(rec)
 }
 
+/**
+ * 這個人走不開的地方：shop 是店主、公會職員，以及沒有活躍地點的固定 NPC（預設待在酒館）；
+ * post 是待在地標或固定格子的人（name 是地標的名字）。不受這些限制的人回傳 undefined。
+ * 同居（cohabit.ts）只擋 shop；請來當家僕（staff.ts）兩種都擋（玩家回報：太后、太妃明明親密度滿了，
+ * 「邀請他搬進來」卻說要顧店）
+ */
+export function tiedTo(rec: NpcRecord): { kind: 'shop' } | { kind: 'post'; name: string } | undefined {
+  if (rec.keeper || /^(keeper|clerk)_/.test(rec.id)) return { kind: 'shop' }
+  if (rec.haunts?.length) return undefined
+  const fixed = fixedCell(rec)
+  if (fixed) return { kind: 'post', name: (rec.landmark && rec.stage === undefined ? landmarkDef(rec.landmark)?.name : undefined) ?? '自己的崗位' }
+  return npcSpot(rec) ? { kind: 'shop' } : undefined
+}
+
 /** 身邊的人：同一格或相鄰的格子 */
 export function nearbyPeople(state: GameState): PresentNpc[] {
   return peopleHere(state).filter((p) => p.dist <= 1)
