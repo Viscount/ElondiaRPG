@@ -106,6 +106,8 @@ describe('慾望戰鬥：高潮', () => {
     myTurn(state, me)
     me.lust = effectiveLustMax(me) - 5
     me.hp = 3
+    const enemy = state.combat!.combatants.find((c) => c.side === 'enemy')!
+    enemy.ap = enemy.apMax = enemy.apRegen = 0
     act(state, { type: 'ability', ability: 'lust_self_tease' })
     expect(me.hp).toBe(1)
 
@@ -331,6 +333,8 @@ describe('慾望戰鬥的修正', () => {
     myTurn(solo, me2)
     me2.lust = effectiveLustMax(me2) - 5
     const hp2 = me2.hp
+    const soloFoe = c2.combatants.find((c) => c.side === 'enemy')!
+    soloFoe.ap = soloFoe.apMax = soloFoe.apRegen = 0
     act(solo, { type: 'ability', ability: 'lust_self_tease' })
     expect(me2.climaxes).toBe(1)
     expect(me2.hp).toBe(hp2)

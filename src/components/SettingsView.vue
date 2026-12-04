@@ -322,6 +322,7 @@ function doReset() {
             <input v-model="settings.contentFilters[t]" type="checkbox" /> {{ CONTENT_TAGS[t].name }}
           </label>
         </div>
+        <RuleFields v-if="game.state" :model-value="saveRules" :groups="['rut']" badge="存檔" @update:model-value="game.setRules" />
         <!-- 性經歷自己一塊：「記錄性經歷」是總開關，AI 自動記下縮排在它底下（不和內容篩選的標籤混在一起） -->
         <div class="sex-block">
           <label class="check">

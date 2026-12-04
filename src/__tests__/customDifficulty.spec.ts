@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { startCombat } from '@/engine/combat'
-import { enemies } from '@/engine/data'
+import { enemies, monsterTraits } from '@/engine/data'
 import { customFrom, difficultyRule, difficultySummary, DIFFICULTY_DEFS, sanitizeCustomDifficulty } from '@/engine/gameRules'
 import { newGame } from '@/engine/state'
 import type { Difficulty, GameOptions } from '@/engine/types'
@@ -34,7 +34,8 @@ describe('自訂難度', () => {
     expect(rule.minions.wild).toEqual({ hp: 2, damage: 1.5, lust: 0.5 })
     const f = foe({ difficulty: 'custom', customDifficulty: c })
     const base = foe({})
-    expect(f.maxHp).toBe(Math.round(enemies.goblin!.hp * 2))
+    const traitHp = (f.traits ?? []).reduce((n, id) => n * (monsterTraits.traits[id]?.hp_mult ?? 1), 1)
+    expect(f.maxHp).toBe(Math.round(Math.round(enemies.goblin!.hp * 2) * traitHp))
     expect(f.lustMax).toBe(Math.round(base.lustMax! * 0.5))
     // 沒有係數的自訂難度等於普通
     expect(difficultyRule({ options: { defeatLoot: 'half', difficulty: 'custom' } }).minions).toEqual(DIFFICULTY_DEFS.normal.minions)

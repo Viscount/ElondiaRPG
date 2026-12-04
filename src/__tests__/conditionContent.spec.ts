@@ -34,7 +34,7 @@ function combatantWithout(state: GameState) {
   const pc = state.party[0]!
   const saved = [...pc.status]
   pc.status = []
-  startCombat(state, [['giant_rat', 1]])
+  startCombat(state, [['giant_rat', 1]], { surprise: 'party' })
   const m = { ...combatant(state.combat!, pc.id).baseMods }
   delete state.combat
   pc.status = saved
@@ -68,7 +68,7 @@ describe('non-combat condition content', () => {
     useItem(state, '燉肉套餐', 'pc')
     expect(state.party[0]!.status).toContain('fed_well')
     const plain = combatantWithout(state).damage ?? 0
-    startCombat(state, [['giant_rat', 1]])
+    startCombat(state, [['giant_rat', 1]], { surprise: 'party' })
     const me = combatant(state.combat!, state.party[0]!.id)
     expect(me.tempHp).toBe(20)
     expect(me.baseMods.damage).toBe(2 + plain)
@@ -128,7 +128,7 @@ describe('non-combat condition content', () => {
     const report = { schema_version: '0.1', report_id: 'r-1', kind: 'event', time: { start: { ...state.time }, end: { ...state.time } }, location: { at: state.location }, party: [], outcome: { result: 'neutral' }, changes: {} } as unknown as Report
     applyEffects(state, report, [{ type: 'condition', target: 'pc', condition: 'mod_cond_a1', add: true }])
     expect(state.party[0]!.status).toContain('mod_cond_a1')
-    startCombat(state, [['giant_rat', 1]])
+    startCombat(state, [['giant_rat', 1]], { surprise: 'party' })
     expect(combatant(state.combat!, state.party[0]!.id).tempHp).toBe(4)
     delete state.combat
     standOn(state, 'inn')

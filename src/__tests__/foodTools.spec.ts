@@ -57,7 +57,7 @@ describe('food and drink', () => {
     valid(useItem(state, '燉肉套餐', 'pc'))
     expect(pc(state).status).toContain('fed_well')
     expect(pc(state).status).not.toContain('fed_light')
-    startCombat(state, [['giant_rat', 1]])
+    startCombat(state, [['giant_rat', 1]], { surprise: 'party' })
     expect(state.combat!.combatants.find((c) => c.id === pc(state).id)!.tempHp).toBe(6)
     delete state.combat
     standOn(state, 'inn')

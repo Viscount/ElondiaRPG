@@ -80,7 +80,7 @@ describe('monster traits', () => {
     for (let i = 0; i < 300; i++) {
       const t = rollTraits(rng, enemies.wolf!, 1)
       for (const id of t) for (const x of monsterTraits.traits[id]!.excludes ?? []) expect(t, `${id} + ${x}`).not.toContain(x)
-      expect(t.length).toBeLessThanOrEqual(monsterTraits.roll.max)
+      expect(t.filter((id) => id !== 'rut').length).toBeLessThanOrEqual(monsterTraits.roll.max)
     }
   })
 

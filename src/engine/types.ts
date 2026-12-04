@@ -1034,6 +1034,8 @@ export interface GameOptions {
   skillLoadout?: number
   /** 慾望戰鬥：所有慾望增加的倍率；0 = 關閉 */
   /** 慾望指標每次下跌幾點（曝露名聲每天淡掉、沒有契約時順從的回落、太久沒有親密場景時淫亂的回落；頻率不變；lewd.ts 的 lewdDaily） */
+  /** 怪物發情的基礎機率（百分比） */
+  rutBasePct?: number
   exposureDecay?: number
   submissionDecay?: number
   lewdnessDecay?: number

@@ -1,12 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { charmGateOpen, charmGatePass, charmLevel, charmNote, neighborRegions, spreadExposure } from '@/engine/charm'
 import { setContentFilters } from '@/engine/content'
-import { rollTraits } from '@/engine/combat'
-import { enemies } from '@/engine/data'
+import { monsterRutChance } from '@/engine/combat'
 import { enterLocation } from '@/engine/grid'
 import { addLewd, exposureAt, lewdDaily } from '@/engine/lewd'
 import { pcOf } from '@/engine/party'
-import { Rng } from '@/engine/rng'
 import { newGame } from '@/engine/state'
 import type { GameState } from '@/engine/types'
 
@@ -45,14 +43,11 @@ describe('魅氣濃度', () => {
   })
 
   it('濃度高的地方怪物比較容易發情', () => {
-    const def = Object.values(enemies).find((e) => e.rut)!
-    const count = (mult: number) => {
-      const rng = new Rng(9)
-      let n = 0
-      for (let i = 0; i < 400; i++) if (rollTraits(rng, def, 0.5, mult).includes('rut')) n++
-      return n
-    }
-    expect(count(2)).toBeGreaterThan(count(1))
+    const state = game('rhineburg')
+    const party = state.party
+    const normal = monsterRutChance(state, party)
+    state.location = 'bloodplume'
+    expect(monsterRutChance(state, party)).toBeCloseTo(normal * 2)
   })
 
   it('濃度 4 的城門：照規矩戴上拘束具，當天不用盤查；關掉「主角非自願」時沒有這個選項', () => {

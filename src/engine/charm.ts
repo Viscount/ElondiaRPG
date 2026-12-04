@@ -34,7 +34,7 @@ export function charmExposureMult(locationId: string): number {
   return charmRules().exposure_mult[charmLevel(locationId)] ?? 1
 }
 
-/** 怪物擲到「發情」的權重倍率 */
+/** 怪物獨立判定「發情」的機率倍率 */
 export function charmRutMult(locationId: string): number {
   return charmRules().rut_mult[charmLevel(locationId)] ?? 1
 }

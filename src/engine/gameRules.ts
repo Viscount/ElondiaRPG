@@ -3,7 +3,7 @@
 // 戰敗掉落（defeatLoot）另外在 expedition.ts；難度（difficulty）的係數在下面。說明見 docs/SAVES.md 第 7 節。
 
 import type { CustomDifficulty, Difficulty, DifficultyCoefs, GameOptions, GameState } from './types'
-import { className, companionRules, combatRules, enemies, isLayerBoss, itemRules, MINION_TIERS, minionTier, type MinionTier } from './data'
+import { className, companionRules, combatRules, enemies, isLayerBoss, itemRules, monsterTraits, MINION_TIERS, minionTier, type MinionTier } from './data'
 // 直接讀 JSON：security.ts 會用到這裡，避免循環引用
 import securityJson from '@data/rules/security.json'
 import slaveryJson from '@data/rules/slavery.json'
@@ -19,7 +19,7 @@ const sinks = (progressionJson as unknown as { xp_sinks: Record<'perk' | 'attr' 
 export type NumericRule = Exclude<keyof GameOptions, 'defeatLoot' | 'difficulty' | 'customDifficulty' | 'tagChange' | 'trapLure' | 'naturalCrit' | 'classWeapons' | 'parasiteLures'>
 
 /** 存檔規則的分類（設定與開新遊戲依這個分組顯示） */
-export type RuleGroup = 'combat' | 'growth' | 'time' | 'adventure' | 'town' | 'lust' | 'adult_events' | 'lewd'
+export type RuleGroup = 'combat' | 'growth' | 'time' | 'adventure' | 'town' | 'lust' | 'adult_events' | 'lewd' | 'rut'
 
 export const RULE_GROUPS: { id: RuleGroup; name: string; adult?: boolean }[] = [
   { id: 'combat', name: '戰鬥' },
@@ -30,6 +30,7 @@ export const RULE_GROUPS: { id: RuleGroup; name: string; adult?: boolean }[] = [
   { id: 'lust', name: '慾望戰鬥', adult: true },
   { id: 'adult_events', name: '成人向事件', adult: true },
   { id: 'lewd', name: '慾望指標', adult: true },
+  { id: 'rut', name: '怪物發情', adult: true },
 ]
 
 export interface RuleDef {
@@ -47,6 +48,7 @@ export interface RuleDef {
 }
 
 export const RULE_DEFS: Record<NumericRule, RuleDef> = {
+  rutBasePct: { group: 'rut', label: '怪物發情的基礎機率', hint: '每隻符合條件的怪物開戰時獨立判定。基礎機率加上參戰隊員的女性占比、最高穿著曝露度與平均魅力調整值，再乘以所在地魅氣倍率，最高 50%。設為 0 時隊伍加成仍然生效。', default: monsterTraits.rut_roll.base_pct, min: 0, max: 50, step: 1, unit: '%' },
   xpMult: { group: 'growth', label: '經驗值倍率', hint: '所有經驗值（戰鬥、委託、事件）乘上這個倍率（預設 0.5；2026-11 以前是 1）。', default: 0.5, min: 0.1, max: 5, step: 0.05, unit: '倍' },
   // 多出來的經驗的用途（xpSinks.ts）：第一次的花費與每次的倍率，三種各算各的
   xpPerkBase: { group: 'growth', label: '鑽研特質的起始花費', hint: `用經驗換一次學特質的機會，第一次要多少經驗（預設 ${sinks.perk.base}）；之後每換一次乘上下面的倍率。`, default: sinks.perk.base, min: 100, max: 100000, step: 100, unit: '經驗' },

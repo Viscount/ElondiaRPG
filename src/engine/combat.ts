@@ -32,6 +32,7 @@ import { blueprintName, blueprintRules, grantBlueprint, randomBlueprint } from '
 import { rollDefeatEvent } from './defeat'
 import { inPark, parkDefeat, parkLust, parkStamps, saveParkLust } from './park'
 import { charmRutMult } from './charm'
+import { genderId } from './look'
 import { upcastAbility, upcastLevels, upcastStatusDice } from './upcast'
 import { parasiteAbilities, parasiteStartLust, parasiteTwoFace } from './parasites'
 import { addCondition, isNoncombatant, pcOf } from './party'
@@ -302,7 +303,8 @@ export function startCombat(state: GameState, group?: EncounterGroup, opts: Comb
     const enemyGroup = (group ?? (npcs.length ? [] : encounterFor(state.location, rng))).filter(([id]) => !!enemies[id])
     const cap = gameRule(state, 'skillLoadout')
     // 無法戰鬥的隊員（普通人）不上場
-    const fighters: Combatant[] = state.party.filter((c) => c.hp > 0 && !isNoncombatant(c)).map((c) => fromCharacter(c, rng, cap, spellCapFor(state, c)))
+    const participants = state.party.filter((c) => c.hp > 0 && !isNoncombatant(c))
+    const fighters: Combatant[] = participants.map((c) => fromCharacter(c, rng, cap, spellCapFor(state, c)))
     if (fighters.length === 0) throw new Error('隊伍沒有能戰鬥的成員')
     // 淫器：戰鬥時展開成合煉的武器（穿夠天數才行；docs/LEWD_STATS.md 第 22 節）
     for (const f of fighters) {
@@ -321,6 +323,7 @@ export function startCombat(state: GameState, group?: EncounterGroup, opts: Comb
     for (const [id, n] of enemyGroup) counts[id] = (counts[id] ?? 0) + n
     const seen: Record<string, number> = {}
     const bonus = traitBonus(state, opts)
+    const rutChance = monsterRutChance(state, participants)
     // 難度（存檔規則）：怪物的生命與輸出的係數，普通是 1
     const diff = difficultyRule(state)
     // BOSS 格：第一組是 BOSS（層主，或特殊地圖 BOSS 格指定的第一種怪物），其他是護衛
@@ -332,7 +335,7 @@ export function startCombat(state: GameState, group?: EncounterGroup, opts: Comb
         const suffix = counts[defId]! > 1 ? ` ${String.fromCharCode(64 + seen[defId]!)}` : ''
         // 淫鬥場的對手不會是年幼的；「只在野外發情」的怪物在淫鬥場、特殊任務的戰鬥（任務沒寫 rut 時）不擲發情
         const fieldRut = enemies[defId]?.rut === 'field' && (!!opts.arena || (!!opts.story && !opts.fieldRut))
-        const f = fromEnemy(`e${idx++}`, defId, suffix, rng, bonus, diff, charmRutMult(state.location), [...(opts.arena ? ['young'] : []), ...(fieldRut ? ['rut'] : [])])
+        const f = fromEnemy(`e${idx++}`, defId, suffix, rng, bonus, diff, rutChance, [...(opts.arena ? ['young'] : []), ...(fieldRut ? ['rut'] : [])])
         if (g === 0 && defId === headliner) f.headliner = true
         fighters.push(f)
       }
@@ -779,7 +782,7 @@ function fromCharacter(c: Character, rng: Rng, loadoutCap: number, circles = 9):
  * 一隻怪物上場。難度係數（diff）乘在最大生命與造成的傷害上（普通難度是 1，和沒有這個規則時一樣；頭目與各區域的小怪各有一組，見 difficultyFor）；
  * 生命先乘難度再套特徵，兩邊的倍率因此是相乘的。敵對的 NPC（冒險者）不受難度影響——他們的生命是自己的角色資料。
  */
-function fromEnemy(id: string, defId: string, suffix: string, rng: Rng, bonus = 0, diff: DifficultyDef = DIFFICULTY_DEFS.normal, rutMult = 1, exclude: string[] = []): Combatant {
+function fromEnemy(id: string, defId: string, suffix: string, rng: Rng, bonus = 0, diff: DifficultyDef = DIFFICULTY_DEFS.normal, rutChance = 0.05, exclude: string[] = []): Combatant {
   const def = enemies[defId]
   if (!def) throw new Error(`unknown enemy: ${defId}`)
   const coef = difficultyFor(diff, defId)
@@ -802,7 +805,7 @@ function fromEnemy(id: string, defId: string, suffix: string, rng: Rng, bonus = 
   }
   // 緋夢樂園與底下兩座遺跡的怪（lp_、禁果庭園 fg_、歡愉秘宮 pp_）與魔族不會是年幼的（和淫鬥場的對手一樣）
   const noYoung = /^(lp|fg|pp)_/.test(defId) || def.kind === 'demon'
-  applyTraits(c, rollTraits(rng, def, bonus, rutMult, noYoung && !exclude.includes('young') ? [...exclude, 'young'] : exclude))
+  applyTraits(c, rollTraits(rng, def, bonus, rutChance, noYoung && !exclude.includes('young') ? [...exclude, 'young'] : exclude))
   return c
 }
 
@@ -826,22 +829,33 @@ function traitBonus(state: GameState, opts: CombatOptions): number {
   return b.wild ?? 0
 }
 
-/**
- * 擲出怪物的特徵：資料上固定的特徵，加上 0～max 個隨機特徵（互斥的不會同時出現；發情要怪物有 rut 旗標）。
- * rutMult：「發情」的權重倍率（魅氣濃度，charm.ts）
- */
-export function rollTraits(rng: Rng, def: Pick<EnemyDef, 'traits' | 'rut'>, bonus = 0, rutMult = 1, exclude: string[] = []): string[] {
+/** 參戰隊員對怪物發情的影響；數值以百分點計算。 */
+export function monsterRutChance(state: Pick<GameState, 'options' | 'location'>, party: Character[]): number {
+  const r = monsterTraits.rut_roll
+  if (!party.length) return 0
+  const females = party.filter((c) => ['female', 'ts', 'futa'].includes(genderId(c.gender) ?? '')).length / party.length
+  const exposure = Math.max(...party.map(exposureLevel))
+  const averageCha = party.reduce((sum, c) => sum + mod(attrOf(c, 'cha')), 0) / party.length
+  const cha = Math.max(0, Math.min(r.cha_max_pct, averageCha * r.cha_pct))
+  const pct = (gameRule(state, 'rutBasePct') + females * r.female_pct + exposure * r.exposure_pct + cha) * charmRutMult(state.location)
+  return Math.max(0, Math.min(r.max_pct, pct)) / 100
+}
+
+/** 發情獨立判定，不佔普通特徵名額；固定年幼與發情互斥。 */
+export function rollTraits(rng: Rng, def: Pick<EnemyDef, 'traits' | 'rut'>, bonus = 0, rutChance = 0.05, exclude: string[] = []): string[] {
   const r = monsterTraits.roll
   const out = [...(def.traits ?? [])]
+  if (out.includes('rut') && out.includes('young')) out.splice(out.indexOf('young'), 1)
+  if (def.rut && !out.includes('rut') && !out.includes('young') && !exclude.includes('rut') && rng.chance(rutChance)) out.push('rut')
   for (let i = 0; i < r.max; i++) {
     if (!rng.chance(r.chance + bonus)) break
     const pool = Object.entries(monsterTraits.traits).filter(([id, t]) =>
-      !out.includes(id) && !exclude.includes(id)
+      id !== 'rut' && !out.includes(id) && !exclude.includes(id)
       && !(t.excludes ?? []).some((x) => out.includes(x))
       && !out.some((o) => monsterTraits.traits[o]?.excludes?.includes(id))
       && (!t.requires || !!def[t.requires]))
     if (!pool.length) break
-    out.push(weightedPick(rng, Object.fromEntries(pool.map(([id, t]) => [id, id === 'rut' ? t.weight * rutMult : t.weight]))))
+    out.push(weightedPick(rng, Object.fromEntries(pool.map(([id, t]) => [id, t.weight]))))
   }
   return out
 }

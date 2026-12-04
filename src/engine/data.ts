@@ -1347,6 +1347,7 @@ export interface MonsterAi {
 
 export const monsterTraits = monsterTraitsJson as unknown as {
   roll: { chance: number; max: number; bonus: Record<string, number> }
+  rut_roll: { base_pct: number; female_pct: number; exposure_pct: number; cha_pct: number; cha_max_pct: number; max_pct: number }
   traits: Record<string, MonsterTraitDef>
 }
 

@@ -1,5 +1,5 @@
 {
-  "$comment": "怪物的特徵與狀態（和人類 NPC 的標籤分開）。開戰時每隻怪物依 roll 擲出 0～max 個特徵：機率 = chance + 所在位置的 bonus（冒險區域的層別、層主、近郊荒野）。特徵只改變能力值與戰鬥行為，不改掉落物（掉落物在 enemies.json 每隻怪物單獨設定）。欄位：hp_mult 最大生命倍率、hp_ratio 開戰時的生命比例、mods 加減（hit 命中、evade 迴避、save 豁免、damage 傷害、dr 減傷、crit 幸運一擊、threat 仇恨）、ap 行動點上限、initiative 先攻、resist / offense 傷害倍率、xp_mult 經驗倍率、ai 戰鬥行為（focus 對仇恨的在意程度：選目標的權重 = floor + 仇恨 × focus；prefer 偏好的目標：weakest 生命比例低的、caster 施法者；flee_below 生命比例低於此值時想逃；never_flee 不逃）、excludes 互斥的特徵、requires 怪物資料上要有這個旗標才會擲到（例如發情只會出現在 rut: true 的怪物身上）。",
+  "$comment": "怪物的特徵與狀態（和人類 NPC 的標籤分開）。開戰時每隻怪物依 roll 擲出 0～max 個普通特徵，發情依 rut_roll 獨立判定，不佔名額：機率 = chance + 所在位置的 bonus（冒險區域的層別、層主、近郊荒野）。特徵只改變能力值與戰鬥行為，不改掉落物（掉落物在 enemies.json 每隻怪物單獨設定）。欄位：hp_mult 最大生命倍率、hp_ratio 開戰時的生命比例、mods 加減（hit 命中、evade 迴避、save 豁免、damage 傷害、dr 減傷、crit 幸運一擊、threat 仇恨）、ap 行動點上限、initiative 先攻、resist / offense 傷害倍率、xp_mult 經驗倍率、ai 戰鬥行為（focus 對仇恨的在意程度：選目標的權重 = floor + 仇恨 × focus；prefer 偏好的目標：weakest 生命比例低的、caster 施法者；flee_below 生命比例低於此值時想逃；never_flee 不逃）、excludes 互斥的特徵、requires 怪物資料上要有這個旗標才會擲到（例如發情只會出現在 rut: true 的怪物身上）。",
   "version": 1,
 
   "roll": {
@@ -7,6 +7,8 @@
     "max": 2,
     "bonus": { "wild": 0, "outskirts": 0, "shallow": 0.05, "middle": 0.1, "deep": 0.15, "abyss": 0.2, "boss": 0.2 }
   },
+
+  "rut_roll": { "base_pct": 5, "female_pct": 10, "exposure_pct": 4, "cha_pct": 2, "cha_max_pct": 10, "max_pct": 50 },
 
   "traits": {
     "wounded": {
@@ -25,7 +27,7 @@
       "mods": { "evade": 2, "hit": 1 }, "ap": 1, "initiative": 3, "xp_mult": 1.2
     },
     "rut": {
-      "name": "發情", "weight": 3, "requires": "rut",
+      "name": "發情", "weight": 3, "requires": "rut", "excludes": ["young"],
       "desc": "正值發情期，躁動好鬥：傷害 +1、豁免 -1；注意力渙散，比較不受仇恨牽引；比較想用慾望攻擊，還會撲上來磨蹭（技能「發情撲上」）；受到的魅惑 ×1.25，開戰時帶著慾望（慾望戰鬥）。只會出現在資料標明 rut 的怪物身上。",
       "mods": { "damage": 1, "save": -1 }, "resist": { "lust": 0.25 }, "xp_mult": 1.1, "ai": { "focus": 0.5, "lust": 1.5 }, "abilities": ["rut_mount"]
     },
