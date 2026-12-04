@@ -155,7 +155,7 @@ export const useScenes = defineStore('scenes', () => {
     const out = await portraits.render(service, {
       prompt, signal, ...image.sizeFor(service, true), ...(negative ? { negative } : {}),
       ...(composed.characters ? { characters: composed.characters } : {}), ...(references.length ? { references } : {}),
-    })
+    }, key)
     const rec: SceneRecord = {
       blob: out.blob, prompt, service, plan, ...(spot ?? {}), ...(composed.characters ? { characters: composed.characters } : {}), ...(girls ? { girls } : {}),
       ...(out.seed !== undefined ? { seed: out.seed } : {}), from: 'generate', time: Date.now(),

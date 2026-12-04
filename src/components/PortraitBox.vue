@@ -4,6 +4,7 @@ import { portraitSubject } from '@/narrator/imageInfo'
 import { useGame } from '@/stores/game'
 import { useImageSettings } from '@/stores/image'
 import { builtinPortrait, portraitKey, TWEAKS, usePortraits } from '@/stores/portraits'
+import { queueText, useImageQueue } from '@/stores/imageQueue'
 import GameIcon from './ui/GameIcon.vue'
 
 // 角色的形象插圖（一般模式）：顯示、生成（插圖設定的服務）、✨ 微調（以這張為底重畫）、翻看舊版、上傳、刪除；點圖片放大。
@@ -82,6 +83,14 @@ function remove() {
   if (confirm(`刪除這一版形象圖？${after}。`)) void portraits.removeCurrent(key.value).catch((e) => (game.error = String(e instanceof Error ? e.message : e)))
 }
 const STAGE = { tags: '預處理提示詞中…', image: '生成圖片中…', error: '' }
+const queue = useImageQueue()
+/** 工作的說明：排在佇列裡時寫前面還有幾張 */
+const stageText = computed(() => {
+  const j = job.value
+  if (!j) return ''
+  const ahead = j.stage === 'image' ? queue.ahead(key.value) : undefined
+  return ahead !== undefined ? queueText(ahead) : STAGE[j.stage]
+})
 const name = computed(() => portraitSubject(s.value, props.id)?.name ?? '')
 </script>
 
@@ -99,7 +108,7 @@ const name = computed(() => portraitSubject(s.value, props.id)?.name ?? '')
       </div>
       <div class="side">
         <div v-if="job && job.stage !== 'error'" class="small">
-          {{ STAGE[job.stage] }}
+          {{ stageText }}
           <button class="small" @click="portraits.cancel(key)">取消</button>
         </div>
         <p v-else-if="job?.stage === 'error'" class="small warn-text"><GameIcon name="warning" :size="13" /> {{ job.error }}</p>

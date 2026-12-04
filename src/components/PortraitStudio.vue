@@ -5,6 +5,7 @@ import { canvasBlob } from '@/narrator/imageUtils'
 import { useGame } from '@/stores/game'
 import { useImageSettings } from '@/stores/image'
 import { portraitKey, usePortraits, type PortraitVersion } from '@/stores/portraits'
+import { queueText, useImageQueue } from '@/stores/imageQueue'
 import AppDialog from './AppDialog.vue'
 import GameIcon from './ui/GameIcon.vue'
 
@@ -227,6 +228,13 @@ async function removeSelected() {
 const FROM = { generate: '生成', tweak: '微調', studio: '進階', upload: '上傳' }
 const when = (t: number) => new Date(t).toLocaleString()
 const STAGE = { tags: '預處理提示詞中…', image: '生成圖片中…', error: '' }
+const queue = useImageQueue()
+const stageText = computed(() => {
+  const j = job.value
+  if (!j) return ''
+  const ahead = j.stage === 'image' ? queue.ahead(key.value) : undefined
+  return ahead !== undefined ? queueText(ahead) : STAGE[j.stage]
+})
 const support = computed(() => ({
   comfyui: '內建模式把底圖編碼成 latent 再重畫，局部重繪加遮罩（都是 ComfyUI 內建節點）；自訂工作流程要有 %image%、%mask%、%denoise% 代號。',
   novelai: '以圖生圖（img2img）；局部重繪用 infill，會改用模型的 -inpainting 版本。',
@@ -279,7 +287,7 @@ const support = computed(() => ({
         </div>
         <div v-if="job" class="status small" :class="{ err: job.stage === 'error' }">
           <template v-if="job.stage === 'error'"><GameIcon name="warning" :size="13" /> {{ job.error }} <button class="small ghost" @click="portraits.clearError(key)">知道了</button></template>
-          <template v-else>{{ STAGE[job.stage] }} <button class="small" @click="portraits.cancel(key)">取消</button></template>
+          <template v-else>{{ stageText }} <button class="small" @click="portraits.cancel(key)">取消</button></template>
         </div>
 
         <template v-if="tab === 'prompt'">

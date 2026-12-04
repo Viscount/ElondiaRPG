@@ -25,6 +25,7 @@ import { fitImage } from '@/narrator/imageUtils'
 import type { GameState } from '@/engine/types'
 import { OTHER_USAGE, useGame } from './game'
 import { useImageSettings } from './image'
+import { isBusyError, useImageQueue } from './imageQueue'
 import { useSettings } from './settings'
 
 const DB = 'elondia-portraits'
@@ -192,6 +193,19 @@ export interface StudioRequest {
   seed?: number
   /** 以圖生圖：底圖用哪一版（vkey）或上傳的檔案、強度、遮罩 */
   base?: { vkey?: string; file?: Blob; strength: number; mask?: Blob }
+}
+
+/** 被拒絕（同時生成太多）時等多久再試一次 */
+export const BUSY_RETRY_MS = 5000
+
+function wait(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const t = setTimeout(resolve, ms)
+    signal?.addEventListener('abort', () => {
+      clearTimeout(t)
+      reject(new DOMException('取消了', 'AbortError'))
+    }, { once: true })
+  })
 }
 
 export const usePortraits = defineStore('portraits', () => {
@@ -390,11 +404,23 @@ export const usePortraits = defineStore('portraits', () => {
     return out
   }
 
-  /** 用這個服務出圖（ComfyUI 用目前的設定組合） */
-  async function render(service: ImageServiceId, req: ImageRequest): Promise<ImageResult> {
+  /**
+   * 用這個服務出圖（ComfyUI 用目前的設定組合）：排進這個服務的佇列（imageQueue.ts），一次一張；
+   * 被拒絕的原因是同時生成太多時，等一下自動重試一次。key 是工作的 key（畫面寫出前面還有幾張）
+   */
+  async function render(service: ImageServiceId, req: ImageRequest, key = ''): Promise<ImageResult> {
     const image = useImageSettings()
     if (!image.ready(service)) throw new Error('插圖生成還沒設定好（⚙️ 設定 → 🎨 插圖生成）')
-    return renderImage(service, image.configs[service], { ...req, ...(service === 'comfyui' ? { comfy: image.preset() } : {}) })
+    return useImageQueue().run(service, key, req.signal, async () => {
+      const once = () => renderImage(service, image.configs[service], { ...req, ...(service === 'comfyui' ? { comfy: image.preset() } : {}) })
+      try {
+        return await once()
+      } catch (e) {
+        if (req.signal?.aborted || !isBusyError(e)) throw e
+        await wait(BUSY_RETRY_MS, req.signal)
+        return once()
+      }
+    })
   }
 
   /** 生成的流程：記下工作狀態、可以取消、出錯時留下訊息 */
@@ -427,7 +453,7 @@ export const usePortraits = defineStore('portraits', () => {
       const prompt = await preprocess(semantic, service, signal)
       if (prompt !== semantic) step({ tags: prompt })
       step({ stage: 'image' })
-      const out = await render(service, { prompt, signal })
+      const out = await render(service, { prompt, signal }, key)
       await addVersion(key, {
         blob: out.blob, prompt, ...(prompt !== semantic ? { semantic } : {}), service, ...(out.seed !== undefined ? { seed: out.seed } : {}),
         from: 'generate', time: Date.now(),
@@ -507,7 +533,7 @@ export const usePortraits = defineStore('portraits', () => {
       } else prompt = appendPrompt(rec?.prompt ?? describe(state, id), p?.add, change)
       const strength = change ? TWEAK_TEXT_STRENGTH : p?.strength ?? 0.4
       const negative = p?.negative ? [image.negativeFor(service), p.negative].filter(Boolean).join(', ') : undefined
-      const out = await render(service, { prompt, signal, init: await initFrom(base, service, strength), ...(negative ? { negative } : {}) })
+      const out = await render(service, { prompt, signal, init: await initFrom(base, service, strength), ...(negative ? { negative } : {}) }, key)
       await addVersion(key, {
         blob: out.blob, prompt, ...(semantic ? { semantic } : rec?.semantic ? { semantic: rec.semantic } : {}), service,
         ...(out.seed !== undefined ? { seed: out.seed } : {}), ...(negative ? { negative } : {}), from: 'tweak', note, time: Date.now(),
@@ -540,7 +566,7 @@ export const usePortraits = defineStore('portraits', () => {
       const negative = req.negative?.trim()
       const out = await render(service, {
         prompt, signal, ...(negative ? { negative } : {}), ...(req.seed !== undefined ? { seed: req.seed } : {}), ...(init ? { init } : {}),
-      })
+      }, key)
       return addVersion(key, {
         blob: out.blob, prompt, ...(semantic && semantic !== prompt ? { semantic } : {}), service, ...(out.seed !== undefined ? { seed: out.seed } : {}),
         ...(negative ? { negative } : {}), from: 'studio', ...(init ? { note: init.mask ? '局部重繪' : '以圖生圖' } : {}), time: Date.now(),
