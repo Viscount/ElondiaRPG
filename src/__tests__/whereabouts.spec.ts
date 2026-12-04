@@ -4,6 +4,8 @@ import { locationById, specialMaps } from '@/engine/data'
 import { areaKeyName, currentArea, enterLocation, layerKey, outskirtsKey } from '@/engine/grid'
 import { allNpcs, areaOf, whereaboutsOf } from '@/engine/population'
 import { newGame } from '@/engine/state'
+import { buyHome, lotsOf } from '@/engine/homes'
+import { npcRecord, registerNpc } from '@/engine/npcs'
 
 function game(birthplace = 'soriel') {
   const s = newGame({ name: '測試', race: 'human', classId: 'fighter', seed: 4, birthplace })
@@ -44,5 +46,24 @@ describe('今天在哪', () => {
     const rec = allNpcs(s).find((r) => { const a = areaOf(s, r); return !!a && a !== currentArea(s).key })!
     s.captives = { npcs: [rec.id], aggressor: 'party', location: s.location, area: currentArea(s).key, day: s.time.day }
     expect(whereaboutsOf(s, rec.id)).toBe('被你制伏，在身邊')
+  })
+
+  it('同居的人：寫出在哪一座城的房子，炎華之地的房子不說在中央大陸', () => {
+    const s = game('longan')
+    s.money_cc = 1e7
+    buyHome(s, lotsOf('longan').find((l) => l.district === 'house')!.id)
+    const home = Object.values(s.homes!)[0]!
+    const floor = Object.values(home.areas)[0]!.key
+    const rec = npcRecord(s, 'npc_yh_wen_yi')!
+    registerNpc(s, { ...rec, cohabit: { home: home.id, since: { ...s.time }, from: 'longan', bed: { area: floor, x: 1, y: 1 } }, at: { area: floor, x: 1, y: 2, until: 1e9 } })
+    const text = whereaboutsOf(s, rec.id)
+    expect(text).toMatch(new RegExp(`^(就在這一帶：)?住在${home.name}（`))
+    expect(home.name).toContain(locationById('longan').name)
+    expect(text).not.toContain('不在這片大陸')
+    expect(text).not.toContain('某處的房子')
+    // 主角在中央大陸時才註明另一片大陸
+    s.location = 'soriel'
+    enterLocation(s)
+    expect(whereaboutsOf(s, rec.id)).toContain('在炎華之地，不在這片大陸')
   })
 })

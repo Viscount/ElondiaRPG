@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, shallowRef, watch } from 'vue'
 import { imageServiceInfo } from '@/narrator/imageInfo'
 import { canvasBlob } from '@/narrator/imageUtils'
 import { useGame } from '@/stores/game'
@@ -28,7 +28,8 @@ const key = computed(() => props.sceneKey ?? portraitKey(s.value, props.id ?? ''
 const job = computed(() => portraits.jobs[key.value])
 const busy = computed(() => !!job.value && job.value.stage !== 'error')
 /** 日誌插圖：目前這張的記錄（服務、分鏡與位置要跟著新的版本） */
-const sceneRec = ref<SceneRecord | undefined>()
+// shallowRef：記錄要原樣存回 IndexedDB（分鏡變成 reactive Proxy 會存不了：could not be cloned）
+const sceneRec = shallowRef<SceneRecord | undefined>()
 const service = computed<ImageServiceId>(() => (scene.value ? (sceneRec.value?.service as ImageServiceId | undefined) ?? image.sceneService(false) : image.service))
 const openai = computed(() => service.value === 'openai')
 const pre = computed(() => image.preprocessorFor(service.value))

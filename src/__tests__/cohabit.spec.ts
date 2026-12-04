@@ -133,6 +133,21 @@ describe('邀請他搬進來', () => {
     const extra = friend(state, 100, 'commoner', 40)
     expect(cohabitRefusal(state, extra.id)).toContain('住滿')
   })
+
+  it('加蓋一層多住 per_extra_floor 人（玩家回報：擴建樓層不能增加居住人數）', async () => {
+    const { cohabitCap } = await import('@/engine/cohabit')
+    const { settleConstruction, startExpansion } = await import('@/engine/homeExpand')
+    const state = game()
+    const home = moveIn(state, 1)
+    const base = homeRules.cohabit.caps[home.district]
+    expect(cohabitCap(home)).toBe(base)
+    startExpansion(state, 'floor')
+    advanceTime(state, 24 * (homeRules.expand.floor.days + 1))
+    settleConstruction(state)
+    const now = state.homes![home.id]!
+    expect(Object.values(now.areas).filter((a) => a.homeFloor !== 'basement').length).toBe(homeRules.districts[home.district].floors + 1)
+    expect(cohabitCap(now)).toBe(base + (homeRules.cohabit.per_extra_floor ?? 0))
+  })
 })
 
 describe('住在家裡', () => {

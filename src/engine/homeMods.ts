@@ -75,6 +75,7 @@ export const HOME_GROUPS: HomeGroup[] = [
     f('cohabit.caps.townhouse', '連棟房屋最多幾人', 0, 6, 1),
     f('cohabit.caps.house', '宅邸最多幾人', 0, 6, 1),
     f('cohabit.caps.manor', '豪宅最多幾人', 0, 8, 1),
+    f('cohabit.per_extra_floor', '加蓋一層多住幾人', 0, 4, 1),
     f('cohabit.invite_dc', '邀請的參考 DC', 5, 30, 1, '親密度每超過門檻 affinity_step 點，DC −1'),
     f('cohabit.affinity_step', '親密度每多幾點 DC −1', 1, 20, 1),
     f('cohabit.daily_affinity', '每天親密度 +', 0, 5, 1),

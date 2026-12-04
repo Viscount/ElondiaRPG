@@ -12,7 +12,7 @@ import type { StaffJob } from '@/engine/data'
 import { isBound } from '@/engine/party'
 import { agingHours, agingRecipes, agingShort, agingStatus, vesselSpec } from '@/engine/aging'
 import { constructionDaysLeft, expandOptions, type ExpandKind } from '@/engine/homeExpand'
-import { canGoOut, cohabitantsOf, takeRefusal } from '@/engine/cohabit'
+import { canGoOut, cohabitCap, cohabitantsOf, takeRefusal } from '@/engine/cohabit'
 import { circleHere, stonesHave, stonesNeeded, teleportRefusal, teleportTargets } from '@/engine/teleport'
 import { activeRooms, ROOM_NAME, ROOM_USES, roomAt, roomStatus, type RoomUse } from '@/engine/rooms'
 import { tagsAllowed } from '@/engine/content'
@@ -360,7 +360,7 @@ function rename() {
       </ul>
     </FoldMenu>
 
-    <FoldMenu id="home.cohabit" icon="heart" label="同居的人" :detail="`親密度 ${homeRules.cohabit.min_affinity} 以上的人可以請他搬進來（在「這裡的人」邀請）；最多 ${homeRules.cohabit.caps[home.district] ?? 2} 人`" :badge="mates.length" :open="mates.length > 0">
+    <FoldMenu id="home.cohabit" icon="heart" label="同居的人" :detail="`親密度 ${homeRules.cohabit.min_affinity} 以上的人可以請他搬進來（在「這裡的人」邀請）；最多 ${cohabitCap(home)} 人${homeRules.cohabit.per_extra_floor ? `（加蓋一層多住 ${homeRules.cohabit.per_extra_floor} 人）` : ''}`" :badge="mates.length" :open="mates.length > 0">
       <p class="small muted">家人，不是隊員 <Hint :text="`同居的人每天親密度 +${homeRules.cohabit.daily_affinity}（一週最多 +${homeRules.cohabit.week_cap}），有人在家時舒適度 +${homeRules.cohabit.comfort}，你在家長休後得到「${conditionName(homeRules.cohabit.condition)}」。每個人要一張沒人用的床。親密度掉到 ${homeRules.cohabit.leave_affinity} 以下會搬走。冒險者可以帶出門，回家時讓他住下。`" /></p>
       <ul class="plain">
         <li v-for="r in mates" :key="r.id" class="row">

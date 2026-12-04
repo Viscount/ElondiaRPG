@@ -2482,6 +2482,8 @@ export const homeRules = homesJson as unknown as {
     min_affinity: number
     leave_affinity: number
     caps: Record<HomeDistrict, number>
+    /** 加蓋的每一層（比原本的地上層數多出來的）同居人數 + 這個數 */
+    per_extra_floor?: number
     invite_dc: number
     affinity_step: number
     daily_affinity: number
