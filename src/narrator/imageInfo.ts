@@ -136,11 +136,15 @@ export function portraitAllure(lewdness: number, exposure: number): string {
   return [pick(r.lewdness, lewdness), pick(r.exposure, exposure)].filter(Boolean).join(', ')
 }
 
-// 下半身的刺青部位與裝備欄位：形象圖要拉遠才畫得到
+// 下半身的刺青部位與裝備欄位：形象圖要拉遠才畫得到。
+// 只算正面看得到的部位：形象圖是面向觀眾的，臀部、背部的刺青在正面的鏡頭裡本來就看不到，
+// 為它們拉遠構圖只會讓預處理把刺青硬塞到看得到的地方（臀部的刺青被畫到小腹上）
 const FULL_BODY_PLACES = new Set(['left_thigh', 'right_thigh', 'left_calf', 'right_calf'])
-const WAIST_PLACES = new Set(['hips', 'belly'])
+const WAIST_PLACES = new Set(['belly'])
+/** 在身體背面的部位：交給預處理時標出來，正面的鏡頭不畫 */
+export const BACK_PLACES = new Set(['back', 'hips'])
 
-/** 依刺青與裝備決定構圖（見 PortraitSubject.composition） */
+/** 依刺青與裝備決定構圖（見 PortraitSubject.composition）；背面的部位（BACK_PLACES）不影響 */
 export function portraitComposition(places: string[], slots: string[]): string {
   if (places.some((p) => FULL_BODY_PLACES.has(p)) || slots.includes('leg_accessory')) return 'full body'
   if (places.some((p) => WAIST_PLACES.has(p)) || slots.includes('underwear_bottom')) return 'cowboy shot'
@@ -202,7 +206,8 @@ export function portraitSubject(state: GameState, id: string): PortraitSubject |
     tattoos: tattoos.map((t) => {
       const name = tattooName(t)
       const desc = tattooDesc(t).slice(0, 60)
-      return `${placeName(t.place)}：${name || desc}${name && desc ? `（${desc}）` : ''}`
+      // 背面的部位標出來：預處理照鏡頭決定要不要畫（正面的圖不畫，也不能搬到別的部位）
+      return `${placeName(t.place)}${BACK_PLACES.has(t.place) ? '（身體背面）' : ''}：${name || desc}${name && desc ? `（${desc}）` : ''}`
     }),
     composition: portraitComposition(tattoos.map((t) => t.place), worn.visible),
     allure: portraitAllure((m ?? rec?.character ? lewdOf((m ?? rec!.character)!) : npcLewd(rec!)).lewdness, m ? exposureAt(state, m.id, currentRegion(state)) : 0),
@@ -282,6 +287,19 @@ export interface ImagePreprocessor {
   builtin?: boolean
 }
 
+/**
+ * 先鏡頭、再人體、最後才是細節（所有內建的預處理指示與日誌插圖的分鏡共用）。
+ * 生圖模型會把寫進提示詞的東西都畫出來：看不到的部位上的刺青寫了，就會被搬到看得到的地方；
+ * 為了讓小東西入鏡而安排的動作，會把姿勢與人物之間的互動扭壞。所以先定鏡頭與身體，再依鏡頭篩掉看不到的素材
+ */
+export const CAMERA_FIRST_RULES = [
+  '先鏡頭、再人體、最後才是細節（照這個順序決定，後一步不能推翻前一步）：',
+  'A. 鏡頭：照描述的 Composition 決定入鏡範圍（upper body 是頭頂到腰、cowboy shot 是頭頂到大腿中段、full body 是頭頂到腳），以及觀眾看到這個人的哪一面（沒有特別理由時是正面）。不要為了讓某個刺青、飾品或裝備入鏡而改鏡頭或朝向。',
+  'B. 人體：在這個鏡頭裡排一個最自然、最正常的身體：一個主動作，兩隻手各做一件簡單的事或自然垂放，四肢與關節的方向正常。不要為了展示某個細節去指、去掀衣服、轉身或抬腿；有其他人時，互動要簡單合理，不要為了讓某件東西出現而安排多餘的動作或接觸。',
+  'C. 素材篩選：描述給的是「這個角色有什麼」，不是「這張圖要畫什麼」。外貌、服裝、配件、武器、刺青與印記逐一檢查：在入鏡範圍內嗎？在看得到的那一面嗎（正面看不到背部與臀部，標「身體背面」的刺青就是；背面看不到臉、胸前、小腹）？沒有被衣服蓋住嗎（標「穿在裡面」的內衣、衣服底下的刺青）？沒有被姿勢或別的東西擋住嗎？任何一題答「否」就完全不寫：不要搬到別的部位（正面的圖寫了臀部的刺青，會被畫到小腹上）、不要寫 hidden、not visible、under the clothes 這類字（寫了反而會畫出來）、也不要回頭改鏡頭或姿勢。',
+  'D. 通過篩選的才寫，並寫出部位。髮色、眼睛、種族特徵、體型與主要的服裝只要入鏡就一定要寫；不重要的小東西寫了會讓畫面變吵、或需要特別安排姿勢時，寧可省略。',
+].join('\n')
+
 /** 預設的 Danbooru 標籤指示 */
 export const DEFAULT_TAG_INSTRUCTIONS = [
   '你是 AI 繪圖提示詞的轉換器。把使用者給的角色形象描述轉成 Danbooru 標籤格式的提示詞，給動漫風格的生圖模型（NovelAI、Stable Diffusion 的動漫模型等）使用。',
@@ -291,8 +309,9 @@ export const DEFAULT_TAG_INSTRUCTIONS = [
   '3. 只用 Danbooru 上實際存在的標籤，空格不要換成底線；描述沒寫到的細節可以依角色設定合理補上，不要和描述衝突。',
   '4. 不要寫出角色名字或作品名稱。',
   '5. 大約 20～40 個標籤。',
-  '6. 刺青、印記與每件裝備都要保留成標籤並寫出部位（例如 butterfly tattoo, thigh tattoo）；構圖照描述的 Composition（upper body、cowboy shot、full body），讓這些部位畫得到。標成「穿在裡面」的內衣不要畫成露出來。',
-  '7. 種族名稱後面括號裡的英文標籤是這個種族一定要畫出來的特徵（例如 fish tail, shark tail），原樣保留，不要省略或改寫。',
+  '6. 構圖照描述的 Composition（upper body、cowboy shot、full body）。刺青、印記與裝備照下面的順序決定要不要寫；要寫的保留成標籤並寫出部位（例如 butterfly tattoo, thigh tattoo）。',
+  '7. 種族名稱後面括號裡的英文標籤是這個種族一定要畫出來的特徵（例如 fish tail, shark tail），原樣保留，不要省略或改寫（尾巴這類在背後的特徵，正面的圖寫成從身後露出來）。',
+  CAMERA_FIRST_RULES,
 ].join('\n')
 
 /**
@@ -314,18 +333,21 @@ export const MOSS_LAYOUT_RULES = [
   'items（框）的寫法：',
   '- 每個框佔畫面的範圍用百分比寫：x 是 [左, 右]、y 是 [上, 下]，原點在畫面左上角，0～100。不要寫像素。',
   '- label 只能是 character（人）、object（物件、身體部位、場景元素）、text（畫面上要出現的字，另外加 "text" 欄位寫那串字）。',
-  '- 每個人一個 character 框，caption 寫齊外貌、服裝、表情與姿勢。臉、每一隻手、手上拿的東西、帽子與鞋這類容易畫錯的部位各一個 object 框，caption 寫清楚在做什麼（例如 her right hand grips the brim of the hat, five fingers）；重要的場景元素（門、窗、桌上的道具）也可以各一個框。',
+  '- 每個人一個 character 框，caption 寫這個人在這個鏡頭看得到的外觀、服裝、表情與姿勢（看不到的部位與素材不寫）。臉、每一隻看得到的手、手上拿的東西、帽子與鞋這類容易畫錯的部位各一個 object 框，caption 寫清楚在做什麼（例如 her right hand grips the brim of the hat, five fingers）；畫面外、被擋住的部位不給框。重要的場景元素（門、窗、桌上的道具）也可以各一個框。',
   '- 所有框的方向、左右要一致，一處矛盾就會畫反；框的位置要符合鏡頭與構圖。',
 ].join('\n')
 
 /** MOSS 版面的預處理（形象圖） */
 export const MOSS_LAYOUT_INSTRUCTIONS = [
   '你是 MOSS-Image 生圖模型的構圖師。把使用者給的角色形象描述設計成一張版面，交給 AI 生圖。',
+  'MOSS 會把寫進版面的東西都畫出來：寫進去的每一樣東西都會被硬塞進畫面。所以先照下面的順序決定這張圖畫什麼，把決定寫在 plan（只給人檢查，程式不會送給生圖模型），caption 與 items 只寫 plan 裡留下來的東西。',
   '只輸出一個 JSON 物件，不要任何說明或程式碼框：',
-  '{"caption": "整張圖的描述", "items": [{"label": "character", "caption": "這個人", "x": [20, 80], "y": [4, 100]}, {"label": "object", "caption": "她的臉……", "x": [40, 60], "y": [8, 30]}], "negative": "這張圖專屬的負面標籤，逗號分隔"}',
+  '{"plan": {"camera": "鏡頭距離、機位與角度", "facing": "觀眾看到的那一面", "frame": "入鏡範圍，例如 head to mid-thigh", "pose": "姿勢與兩隻手在做什麼", "kept": ["寫進去的素材"], "dropped": ["沒寫進去的素材：原因"]}, "caption": "整張圖的描述", "items": [{"label": "character", "caption": "這個人", "x": [20, 80], "y": [4, 100]}, {"label": "object", "caption": "她的臉……", "x": [40, 60], "y": [8, 30]}], "negative": "這張圖專屬的負面標籤，逗號分隔"}',
+  CAMERA_FIRST_RULES,
+  'plan.dropped 每一項寫成「素材：原因」，例如 "tattoo on the hips: back side, not visible in a front shot"、"anklet: below the frame"。',
   '規則：',
-  '1. 構圖照描述的 Composition：upper body 時人物從腰部以上佔滿畫面大部分，cowboy shot 到大腿，full body 整個人入鏡；只有這一個人，居中、面向觀眾。',
-  '2. 外貌照描述畫（髮色、眼睛、種族特徵、體型不要改；種族後面括號裡的英文標籤一定要原樣寫進去）；描述沒寫到的細節可以依角色設定合理補上，不要和描述衝突。刺青、印記與每件裝備都要寫進去並寫出部位，讓這些部位畫得到。標成「穿在裡面」的內衣不要寫成露出來。',
+  '1. 構圖照描述的 Composition：upper body 時人物從頭頂到腰佔滿畫面大部分，cowboy shot 到大腿中段，full body 整個人入鏡；只有這一個人，居中、面向觀眾。',
+  '2. 外貌照描述畫（髮色、眼睛、種族特徵、體型不要改；種族後面括號裡的英文標籤一定要原樣寫進去）；描述沒寫到、但這個鏡頭一定看得到的細節（例如瀏海）可以依角色設定合理補上，不要和描述衝突。character 框只寫這個鏡頭看得到的外觀；看不到的手、部位不給框。',
   '3. 不要寫出角色名字或作品名稱。',
   MOSS_WRITING_RULES,
   MOSS_LAYOUT_RULES,
@@ -344,8 +366,9 @@ export const BUILTIN_PREPROCESSORS: ImagePreprocessor[] = [
       '3. 用具體的視覺詞彙；描述沒寫到的細節可以依角色設定合理補上，不要和描述衝突。',
       '4. 不要寫出角色名字或作品名稱。',
       '5. 大約 60～120 個英文單字。',
-      '6. 刺青、印記與每件裝備都要寫進去並寫出部位；構圖照描述的 Composition，讓這些部位畫得到。標成「穿在裡面」的內衣不要寫成露出來。',
+      '6. 構圖照描述的 Composition。刺青、印記與裝備照下面的順序決定要不要寫；要寫的寫出部位。',
       '7. 種族名稱後面括號裡的英文標籤是這個種族一定要畫出來的特徵（例如 fish tail, shark tail），照原樣寫進描述。',
+      CAMERA_FIRST_RULES,
     ].join('\n'),
   },
   {
@@ -356,8 +379,9 @@ export const BUILTIN_PREPROCESSORS: ImagePreprocessor[] = [
       '1. 只輸出一個 JSON 物件，不要任何說明或程式碼框。',
       '2. 欄位（值都用英文）：{"subject": "人物與性別", "appearance": "髮型、髮色、眼睛、體型、種族特徵", "outfit": "服裝與裝備", "expression": "表情", "pose": "姿勢", "composition": "構圖", "background": "背景", "style": "畫風", "quality": "畫質詞"}。',
       '3. 描述沒寫到的細節可以依角色設定合理補上，不要和描述衝突；不要寫出角色名字或作品名稱。',
-      '4. 刺青、印記與每件裝備都要寫進 outfit 或 appearance 並寫出部位；composition 照描述的 Composition。',
+      '4. composition 照描述的 Composition。刺青、印記與裝備照下面的順序決定要不要寫；要寫的寫進 outfit 或 appearance 並寫出部位。',
       '5. 種族名稱後面括號裡的英文標籤是這個種族一定要畫出來的特徵（例如 fish tail, shark tail），原樣寫進 appearance。',
+      CAMERA_FIRST_RULES,
     ].join('\n'),
   },
   { id: 'moss', name: 'MOSS 版面', output: 'layout', builtin: true, instructions: MOSS_LAYOUT_INSTRUCTIONS },

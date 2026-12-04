@@ -3,7 +3,7 @@
 
 import { findLocation, genderPrompt, locationName, regionById } from '@/engine/data'
 import type { GameState, Report } from '@/engine/types'
-import { MOSS_LAYOUT_RULES, MOSS_WRITING_RULES, portraitSubject, type ImagePreprocessor, type ImageServiceId } from './imageInfo'
+import { CAMERA_FIRST_RULES, MOSS_LAYOUT_RULES, MOSS_WRITING_RULES, portraitSubject, type ImagePreprocessor, type ImageServiceId } from './imageInfo'
 import { layoutText, positionBox, sanitizeItem, type LayoutItem } from './mossLayout'
 import { novelAIV4, type SceneCharacter } from './imageProviders'
 import type { Prompt } from './prompt'
@@ -122,7 +122,7 @@ export function scenePrompt(
           : seg.count === 1
             ? '挑出最能代表這段經過的一刻，畫一張，插在那一刻所在的段落之後（after 是那個段落的編號）。'
             : `挑出 1～${seg.count} 個畫面差別最大的時刻（例如進場、衝突的高潮、收尾），每個時刻一張，依時間順序，插在那一刻所在的段落之後（after 是那個段落的編號）。不要兩張畫同一件事；正文短、場面單純時少畫幾張。`,
-        '同一個角色在每一張的外貌寫法（髮色、眼睛、種族特徵、體型）要一字不差，服裝、表情、動作照那一刻寫。',
+        '同一個角色在每一張的外貌寫法（髮色、眼睛、種族特徵、體型）要一字不差（刺青、飾品這類細節照每一張的鏡頭決定畫不畫），服裝、表情、動作照那一刻寫。',
         '只輸出一個 JSON 物件，不要任何說明或程式碼框：',
         `{"images": [{"after": 3, "rating": "general | suggestive | explicit", "scene": "整體畫面", "characters": [${char}]${extra}}, ...]}`,
         'after 只寫段落編號的阿拉伯數字（例如 3），不要加引號或任何字。',
@@ -139,6 +139,7 @@ export function scenePrompt(
       ? `6. rating：一般場景 general；有性暗示、裸露 suggestive；性行為 explicit。成人場景照實畫，不要迴避。${seg ? '每一張分開標。' : ''}`
       : '6. 不要裸露、性暗示或血腥的內容；rating 一律 general。',
     '7. 不要寫出角色名字、地名或作品名稱。',
+    `8. 每一張圖都照下面的順序設計：先依這一刻決定整張圖的鏡頭（距離、角度）與每個人的位置、朝向；再排每個人最自然的姿勢與彼此的互動（互動要簡單合理，一處接觸只做一件事，不要為了讓某件裝備、飾品或刺青入鏡而安排多餘的動作）；最後才依鏡頭篩選每個人的外貌素材。下面的 A 沒有 Composition 時，鏡頭由你依這一刻決定。\n${CAMERA_FIRST_RULES}`,
     layout && opts.format?.builtin
       ? `\nscene 是整張圖的描述（caption），每個角色的 prompt 寫這個人的外貌、服裝、表情與姿勢，都照下面的寫法；每個角色另外寫 x、y（這個人佔畫面的範圍），臉、手、道具與重要的場景元素寫在 items，這張圖專屬的負面標籤寫在 negative：\n${MOSS_WRITING_RULES}\n${MOSS_LAYOUT_RULES}`
       : opts.format
