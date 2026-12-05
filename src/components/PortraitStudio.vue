@@ -45,6 +45,14 @@ function sceneOpts() {
   if (!scene.value) return {}
   const extra = sceneExtra(sceneRec.value)
   const r = replanned.value
+  // 選的那版有自己的分鏡（例如重新分鏡過的舊版）：照那版的分鏡與多角色提示，不用目前那張的
+  // （各版是 reactive 的，複製一份才存得進 IndexedDB）
+  const v = sel.value as { plan?: ScenePlan; characters?: SceneCharacter[] } | undefined
+  if (!r && v?.plan) {
+    extra.plan = JSON.parse(JSON.stringify(v.plan)) as ScenePlan
+    delete extra.characters
+    if (v.characters) extra.characters = JSON.parse(JSON.stringify(v.characters)) as SceneCharacter[]
+  }
   if (r) {
     extra.plan = r.plan
     delete extra.characters
