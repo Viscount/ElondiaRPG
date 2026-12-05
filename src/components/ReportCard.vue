@@ -220,10 +220,10 @@ function illustrate() {
 // 手動分段：選位置的對話框（已經有、對得上的位置預先勾好）
 const splitOpen = ref(false)
 const splitExisting = computed(() => [...scenes.validSpots(scene.value, storyParagraphs.value).keys()].sort((a, b) => a - b))
-function splitDraw(after: number[]) {
+function splitDraw(after: number[], notes: Record<number, string>) {
   if (!game.state) return
   scenes.clearError(scene.value)
-  void scenes.generate(game.state, props.report, { after })
+  void scenes.generate(game.state, props.report, { after, notes })
 }
 onMounted(() => {
   if (game.state) void scenes.scan(game.state.seed)

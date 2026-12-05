@@ -1,6 +1,7 @@
 // 日誌插圖：日誌底下的插圖按鈕一鍵完成，或在正文第一次寫完時自動生成（設定的「自動生成」）。
 // 分段插圖：請「插圖提示詞預處理」的模型一次整理好幾張分鏡，每張插在正文的某一段之後 → 依分級選服務（成人場景可以另外指定）→ 依序生圖。
-//   自動分段：交給 AI 挑段落，張數照設定（1 張／依長度／最多 N 張）；手動分段：玩家在對話框選位置，每個位置一張。
+//   自動分段：交給 AI 挑段落，張數照設定（1 張／依長度／最多 N 張）；手動分段：玩家在對話框選位置，每個位置一張，可以附一句想畫的方向。
+//   進階工作台的「重新分鏡」：照一張的分鏡加上一句想改的，再請 AI 整理一次（replan）。
 // 圖片和形象圖存在同一個 IndexedDB：分段插圖的 key 是 `種子:@scene:日誌id#n`，以前的整則插圖是 `種子:@scene:日誌id`（顯示在最後）。
 // 每張記著插在第幾段之後與那一段開頭的字；正文重寫過、對不上的收到最後，標「舊的經過畫的」。匯出存檔時跟著形象圖一起帶。見 docs/PORTRAITS.md 第 7 節。
 
@@ -11,7 +12,7 @@ import type { SceneCharacter } from '@/narrator/imageProviders'
 import { anchorMatches, narrationParagraphs, paragraphAnchor } from '@/narrator/paragraphs'
 import {
   adultScene, autoSceneCount, composeScene, extractSceneJson, GIRL_SCENE_NEGATIVE, parseScenePlan, parseScenePlans, sceneCast, sceneHasGirls, sceneMulti, scenePrompt,
-  type ScenePlan, type SceneSegments, type SegmentPlan,
+  SCENE_NOTE_MAX, type ScenePlan, type SceneSegments, type SegmentPlan,
 } from '@/narrator/sceneInfo'
 import { useGame } from './game'
 import { useImageSettings } from './image'
@@ -189,6 +190,7 @@ export const useScenes = defineStore('scenes', () => {
    * 生成這則日誌的插圖。
    *   不給 after：自動分段（AI 挑段落，張數照設定），換掉這則全部的插圖
    *   after：手動分段（段落索引）：已經在那些位置、對得上的插圖留著，只畫新的位置；取消勾選的位置的插圖刪掉
+   *   notes：手動分段時玩家在某些位置補充的方向（段落索引 → 一句話）；已經有插圖的位置寫了方向就照著重畫（成為新的一版）
    * 沒有正文時照以前畫一張整則插圖。
    */
   /** 這則日誌（或其中一張）有插圖工作在跑 */
@@ -196,7 +198,7 @@ export const useScenes = defineStore('scenes', () => {
     return [base, ...keysOf(base)].some((k) => !!jobs.value[k] && jobs.value[k]!.stage !== 'error')
   }
 
-  async function generate(state: GameState, report: Report, opts: { after?: number[]; from?: number } = {}) {
+  async function generate(state: GameState, report: Report, opts: { after?: number[]; from?: number; notes?: Record<number, string> } = {}) {
     const base = sceneKey(state, report.report_id)
     if (busy(base)) return
     const image = useImageSettings()
@@ -218,12 +220,19 @@ export const useScenes = defineStore('scenes', () => {
       // 要畫的位置：手動分段時扣掉已經有、對得上的
       const keep = validSpots(base, paragraphs)
       const manual = opts.after ? [...new Set(opts.after)].filter((a) => Number.isInteger(a) && a >= 0 && a < paragraphs.length).sort((a, b) => a - b) : undefined
-      const todo = manual?.filter((a) => !keep.has(a))
+      // 玩家補充的方向：只留勾選的位置；已經有插圖的位置寫了方向就重畫
+      const notes: Record<number, string> = {}
+      for (const a of manual ?? []) {
+        const n = opts.notes?.[a]?.trim().slice(0, SCENE_NOTE_MAX)
+        if (n) notes[a] = n
+      }
+      const todo = manual?.filter((a) => !keep.has(a) || notes[a])
       const segments: SceneSegments | undefined = !paragraphs.length
         ? undefined
         : manual ? {
-          paragraphs, after: todo!, kept: [...keep.keys()].filter((a) => manual.includes(a)).sort((a, b) => a - b),
+          paragraphs, after: todo!, kept: [...keep.keys()].filter((a) => manual.includes(a) && !notes[a]).sort((a, b) => a - b),
           ...(opts.from && opts.from > 0 && opts.from < paragraphs.length ? { from: opts.from } : {}),
+          ...(Object.keys(notes).length ? { notes } : {}),
         } : { paragraphs, count: autoSceneCount(image.sceneCount, paragraphs) }
 
       /** 用這個服務的寫法請 AI 整理分鏡；用量記在這則日誌 */
@@ -264,7 +273,9 @@ export const useScenes = defineStore('scenes', () => {
       jobs.value[base] = { stage: 'image', done: 0, total: plans.length }
       for (const p of plans) {
         const spot = p.after >= 0 ? { after: p.after, anchor: paragraphAnchor(paragraphs[p.after]!) } : undefined
-        await renderOne(state, spot ? segmentKey(state, report.report_id, ++n) : base, service, p.plan, spot, girls, controller.signal)
+        // 重畫已經有插圖的位置：同一張的新的一版（之前的可以翻回去）
+        const key = spot ? (manual ? keep.get(p.after) : undefined) ?? segmentKey(state, report.report_id, ++n) : base
+        await renderOne(state, key, service, p.plan, spot, girls, controller.signal)
         jobs.value[base] = { stage: 'image', done: (jobs.value[base]?.done ?? 0) + 1, total: plans.length }
       }
       // 手動分段：AI 漏掉的位置
@@ -350,6 +361,44 @@ export const useScenes = defineStore('scenes', () => {
   }
 
   /**
+   * 重新分鏡（進階工作台）：照這張的分鏡（base；沒給時用目前這張的）加上一句想改的，請 AI 再整理一次。
+   * 不生圖：回傳新的分鏡與照它組出來的提示詞（NovelAI 的多角色提示），由工作台送出成為新的一版
+   */
+  async function replan(state: GameState, key: string, note: string, base: ScenePlan | undefined, signal?: AbortSignal): Promise<{ plan: ScenePlan; prompt: string; characters?: SceneCharacter[] }> {
+    const image = useImageSettings()
+    const settings = useSettings()
+    const game = useGame()
+    if (!note.trim()) throw new Error('寫一句想改的地方')
+    const rec = await idbGet<SceneRecord>(key).catch(() => undefined)
+    const plan0 = base ?? rec?.plan
+    if (!plan0) throw new Error('這張插圖沒有記下分鏡，請用日誌底下的插圖按鈕重新生成')
+    const id = key.slice(key.indexOf(':@scene:') + ':@scene:'.length).split('#')[0]!
+    const report = state.reports.find((r) => r.report_id === id)
+    if (!report) throw new Error('找不到這張插圖的日誌')
+    const adult = adultScene(report)
+    const service = (rec?.service as ImageServiceId | undefined) ?? image.sceneService(adult)
+    const src = settings.sourceFor('tags')
+    if (!settings.sourceReady(src.index)) throw new Error(`重新分鏡要用「插圖提示詞預處理」的模型來源（${src.name}），還沒設定好`)
+    const { completeText } = await import('@/narrator/providers')
+    const narration = game.narrations[id]?.text
+    const paragraphs = narration ? narrationParagraphs(narration) : []
+    const moment = rec?.after !== undefined ? paragraphs[rec.after] : undefined
+    const cast = sceneCast(state, report)
+    const format = image.preprocessorFor(service)
+    const multi = sceneMulti(service, image.configs[service].model)
+    const collector = game.usageCollector(game.originOf('tags', src))
+    const text = await completeText(src.provider, src.config, scenePrompt(state, report, cast, {
+      ...(format ? { format } : {}), multi, ...(narration ? { narration } : {}), style: image.style,
+      revise: { plan: plan0, note, ...(moment ? { moment } : {}) },
+    }), signal, collector.onUsage)
+    collector.flush(id)
+    const plan = parseScenePlan(extractSceneJson(text), cast, adult)
+    if (plan.rating === 'explicit' && service === 'openai') throw new Error('改成成人場景了，ChatGPT 畫不出來：這張插圖是用 ChatGPT 畫的')
+    const composed = composeScene(plan, service, format?.output === 'tags', multi, image.style, format?.output === 'layout')
+    return { plan, prompt: composed.prompt, ...(composed.characters ? { characters: composed.characters } : {}) }
+  }
+
+  /**
    * 正文第一次寫完時自動生成（⚙️ 設定 → 圖像 → 日誌插圖的「自動生成」）：自動分段。
    * 沒有設定好、已經有圖或正在畫時什麼都不做，也不顯示錯誤；沒有正文的日誌不會走到這裡。
    */
@@ -394,5 +443,5 @@ export const useScenes = defineStore('scenes', () => {
     await generate(state, report, { after: [...keep.keys(), last], ...(from !== undefined ? { from } : {}) })
   }
 
-  return { urls, plans, spots, jobs, busy, scan, keysOf, layout, validSpots, generate, redraw, tweak, auto, autoContinued, remove, refresh, cancel, clearError }
+  return { urls, plans, spots, jobs, busy, scan, keysOf, layout, validSpots, generate, redraw, tweak, replan, auto, autoContinued, remove, refresh, cancel, clearError }
 })

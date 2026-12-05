@@ -7,6 +7,8 @@ import { useImageSettings } from '@/stores/image'
 import { idbGet, portraitKey, usePortraits, type PortraitVersion } from '@/stores/portraits'
 import { sceneExtra, useScenes, type SceneRecord } from '@/stores/scenes'
 import type { ImageServiceId } from '@/narrator/imageInfo'
+import type { SceneCharacter } from '@/narrator/imageProviders'
+import { SCENE_NOTE_MAX, type ScenePlan } from '@/narrator/sceneInfo'
 import { queueText, useImageQueue } from '@/stores/imageQueue'
 import AppDialog from './AppDialog.vue'
 import GameIcon from './ui/GameIcon.vue'
@@ -15,7 +17,8 @@ import GameIcon from './ui/GameIcon.vue'
 // - 提示詞：改預處理前的描述（重新預處理）或直接改送出的提示詞重送；負面提示詞、種子
 // - 以圖生圖：選底圖（某一版或上傳）、重繪強度、整張重繪或塗遮罩局部重繪
 // 生成的圖都是新的一版，不會換掉目前的形象圖；按「設為形象圖」才換。見 docs/PORTRAITS.md 第 6 節
-// sceneKey：改成日誌插圖的進階（第 7.1 節）：沒有預處理前的描述（提示詞是分鏡組出來的），用那張圖的服務、橫的尺寸
+// sceneKey：改成日誌插圖的進階（第 7.1 節）：沒有預處理前的描述（提示詞是分鏡組出來的），用那張圖的服務、橫的尺寸；
+// 第一步改成「重新分鏡」：照選的那版的分鏡加上一句想改的，請 AI 再整理一次分鏡，組出新的提示詞
 const props = defineProps<{ id?: string; name: string; sceneKey?: string }>()
 const emit = defineEmits<{ close: [] }>()
 const game = useGame()
@@ -35,10 +38,21 @@ const openai = computed(() => service.value === 'openai')
 const pre = computed(() => image.preprocessorFor(service.value))
 const ready = computed(() => image.ready(service.value))
 const size = computed(() => image.sizeFor(service.value, scene.value))
+/** 重新分鏡的結果（換一版時清掉）：生成時存進記錄、NovelAI 照它的多角色提示 */
+const replanned = shallowRef<{ plan: ScenePlan; characters?: SceneCharacter[]; note: string } | undefined>()
 /** 日誌插圖的生成要帶的：服務、橫的尺寸、分鏡與位置、NovelAI 的多角色提示 */
-const sceneOpts = () => (scene.value
-  ? { service: service.value, landscape: true, extra: sceneExtra(sceneRec.value), ...(sceneRec.value?.characters ? { request: { characters: sceneRec.value.characters } } : {}) }
-  : {})
+function sceneOpts() {
+  if (!scene.value) return {}
+  const extra = sceneExtra(sceneRec.value)
+  const r = replanned.value
+  if (r) {
+    extra.plan = r.plan
+    delete extra.characters
+    if (r.characters) extra.characters = r.characters
+    extra.note = `重新分鏡：${r.note}`
+  }
+  return { service: service.value, landscape: true, extra, ...(extra.characters ? { request: { characters: extra.characters } } : {}) }
+}
 
 const versions = computed(() => portraits.versions[key.value] ?? [])
 const currentTime = computed(() => portraits.records[key.value]?.time)
@@ -60,6 +74,7 @@ function fillFrom(v: PortraitVersion | undefined) {
   prompt.value = v?.prompt ?? ''
   negative.value = v?.negative ?? image.negativeFor()
   if (seedMode.value === 'same' && v?.seed === undefined) seedMode.value = 'random'
+  replanned.value = undefined
 }
 function safeDescribe(): string {
   if (scene.value || !props.id) return ''
@@ -118,6 +133,40 @@ async function fromSemantic() {
 async function fromPrompt() {
   portraits.clearError(key.value)
   await done(await portraits.studioGenerate(key.value, { prompt: prompt.value, negative: negative.value, ...(seedOf()) }, sceneOpts()))
+}
+
+// ---- 重新分鏡（日誌插圖） ----
+const replanNote = ref('')
+const replanning = ref(false)
+const replanError = ref('')
+let replanAbort: AbortController | undefined
+/** 照哪一份分鏡改：剛重新分鏡過的、選的那一版的、目前這張的（複製一份，不帶 reactive） */
+function basePlan(): ScenePlan | undefined {
+  const p = replanned.value?.plan ?? (sel.value as { plan?: ScenePlan } | undefined)?.plan ?? sceneRec.value?.plan
+  return p ? JSON.parse(JSON.stringify(p)) as ScenePlan : undefined
+}
+const hasPlan = computed(() => !!((sel.value as { plan?: ScenePlan } | undefined)?.plan ?? sceneRec.value?.plan))
+async function replan(draw: boolean) {
+  replanError.value = ''
+  portraits.clearError(key.value)
+  const note = replanNote.value.trim()
+  replanAbort = new AbortController()
+  replanning.value = true
+  try {
+    const out = await scenes.replan(s.value, key.value, note, basePlan(), replanAbort.signal)
+    replanned.value = { plan: out.plan, ...(out.characters ? { characters: out.characters } : {}), note }
+    prompt.value = out.prompt
+  } catch (e) {
+    if (!replanAbort.signal.aborted) replanError.value = e instanceof Error ? e.message : String(e)
+    return
+  } finally {
+    replanning.value = false
+    replanAbort = undefined
+  }
+  if (draw) await fromPrompt()
+}
+function cancelReplan() {
+  replanAbort?.abort()
 }
 const seedOf = () => { const n = seed(); return n === undefined ? {} : { seed: n } }
 function resetDescription() {
@@ -307,6 +356,10 @@ const support = computed(() => ({
           <button :class="{ on: tab === 'prompt' }" @click="tab = 'prompt'"><GameIcon name="edit" :size="14" /> 提示詞</button>
           <button :class="{ on: tab === 'img2img' }" :disabled="!versions.length && !baseFile" @click="tab = 'img2img'; baseVkey = baseVkey || selected"><GameIcon name="wand" :size="14" /> 以圖生圖</button>
         </div>
+        <div v-if="replanning || replanError" class="status small" :class="{ err: !!replanError }">
+          <template v-if="replanError"><GameIcon name="warning" :size="13" /> {{ replanError }} <button class="small ghost" @click="replanError = ''">知道了</button></template>
+          <template v-else>重新分鏡中… <button class="small" @click="cancelReplan">取消</button></template>
+        </div>
         <div v-if="job" class="status small" :class="{ err: job.stage === 'error' }">
           <template v-if="job.stage === 'error'"><GameIcon name="warning" :size="13" /> {{ job.error }} <button class="small ghost" @click="portraits.clearError(key)">知道了</button></template>
           <template v-else>{{ stageText }} <button class="small" @click="portraits.cancel(key)">取消</button></template>
@@ -327,9 +380,20 @@ const support = computed(() => ({
               <span class="small muted">→ 新的一版{{ pre ? '；下面的提示詞會換成新的' : '' }}</span>
             </div>
           </section>
+          <section v-if="scene" class="step">
+            <h4><span class="n">1</span>重新分鏡<span class="r muted small">照這版的分鏡，加上一句想改的，請 AI 再整理一次</span></h4>
+            <textarea v-model="replanNote" rows="2" :maxlength="SCENE_NOTE_MAX" placeholder="例如：改成兩人背對背迎戰、鏡頭拉遠一點；她笑著回頭" />
+            <div class="row">
+              <button class="small" :disabled="busy || replanning || !replanNote.trim() || !hasPlan" @click="replan(false)">只重新分鏡（不生圖）</button>
+              <button class="small primary" :disabled="busy || replanning || !replanNote.trim() || !hasPlan || !ready" @click="replan(true)">重新分鏡並生圖 ▶</button>
+              <span class="small muted">→ 下面的提示詞會換成新的</span>
+            </div>
+            <p v-if="!hasPlan" class="small muted">這張插圖沒有記下分鏡（很舊的插圖），只能直接改下面的提示詞。</p>
+          </section>
+          <div v-if="scene" class="flow small">⬇ 分鏡組成提示詞（「插圖提示詞預處理」的模型來源）</div>
           <div v-if="!scene" class="flow small">{{ pre ? `⬇ 預處理：${pre.name}（「插圖提示詞預處理」的模型來源）` : '⬇ 這個服務不預處理：描述直接送出' }}</div>
           <section class="step">
-            <h4><span class="n">{{ scene ? 1 : 2 }}</span>送出的提示詞<span class="r muted small">{{ scene ? '分鏡組出來的；改這裡直接重送' : '直接改這裡就不會再經過預處理' }}</span></h4>
+            <h4><span class="n">2</span>送出的提示詞<span class="r muted small">{{ scene ? (replanned ? '重新分鏡組出來的；還可以再改' : '分鏡組出來的；改這裡直接重送') : '直接改這裡就不會再經過預處理' }}</span></h4>
             <textarea v-model="prompt" rows="4" :placeholder="pre ? '按「只預處理」或選一版生成過的，這裡會出現送出的提示詞' : '直接寫要送出的提示詞'" />
             <details v-if="!openai" class="small" open>
               <summary>負面提示詞（這次）</summary>

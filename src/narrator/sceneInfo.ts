@@ -43,9 +43,29 @@ export const SCENE_MAX_MANUAL = 6
  *   auto：交給 AI 挑最多 count 個時刻（每張插在它挑的段落之後）
  *   manual：玩家在對話框選好的位置（段落的索引，從 0 起算），每個位置一張
  *     from：續寫之後自動畫時，續寫的段落從第幾段開始（只畫續寫的內容）
+ *     notes：玩家在某些位置補充的方向（段落索引 → 一句話）
  */
-export type SceneSegments = { paragraphs: string[]; count: number; after?: undefined; kept?: undefined }
-  | { paragraphs: string[]; after: number[]; count?: undefined; kept?: number[]; from?: number }
+export type SceneSegments = { paragraphs: string[]; count: number; after?: undefined; kept?: undefined; notes?: undefined }
+  | { paragraphs: string[]; after: number[]; count?: undefined; kept?: number[]; from?: number; notes?: Record<number, string> }
+
+/** 玩家補充方向的長度上限 */
+export const SCENE_NOTE_MAX = 200
+
+/** 重新分鏡：原本的分鏡、玩家想改的地方、這張圖畫的段落（分段插圖才有） */
+export interface SceneRevision {
+  plan: ScenePlan
+  note: string
+  moment?: string
+}
+
+/** 交給 AI 看的分鏡（和它寫的格式一樣；名字不給，程式另外對） */
+export function planJson(plan: ScenePlan): string {
+  return JSON.stringify({
+    rating: plan.rating, scene: plan.scene,
+    characters: plan.characters.map((c) => ({ id: c.id, position: c.position, ...(c.x && c.y ? { x: c.x, y: c.y } : {}), prompt: c.prompt })),
+    ...(plan.items?.length ? { items: plan.items } : {}), ...(plan.negative ? { negative: plan.negative } : {}),
+  })
+}
 
 /** 一張分段插圖：插在第 after 段之後（從 0 起算） */
 export interface SegmentPlan {
@@ -96,12 +116,16 @@ const TIME_NAME = (hour = 12) => (hour >= 5 && hour < 7 ? '黎明' : hour >= 7 &
  * multi：服務能分開描述每個角色（NovelAI V4），不能時 scene 也要交代每個人
  */
 export function scenePrompt(
-  state: GameState, report: Report, cast: SceneCastMember[], opts: { format?: ImagePreprocessor; multi: boolean; narration?: string; style?: string; segments?: SceneSegments },
+  state: GameState, report: Report, cast: SceneCastMember[], opts: { format?: ImagePreprocessor; multi: boolean; narration?: string; style?: string; segments?: SceneSegments; revise?: SceneRevision },
 ): Prompt {
   const loc = findLocation(report.location.at)
   // 分流：親密場景的日誌才可以畫成人場景（判定時標的、寫正文時標出的、記下了性經歷的）
   const adult = adultScene(report)
-  const seg = opts.segments
+  const revise = opts.revise
+  const seg = revise ? undefined : opts.segments
+  // 手動分段：玩家在某些位置補充的方向
+  const notes = Object.entries(seg?.notes ?? {}).map(([a, n]) => [Number(a), n.trim().slice(0, SCENE_NOTE_MAX)] as const)
+    .filter(([a, n]) => n && seg?.after?.includes(a)).sort((x, y) => x[0] - y[0])
   // MOSS 版面：每個人與重要的部位、道具另外標出佔畫面的範圍（百分比），程式換算座標
   const layout = opts.format?.output === 'layout'
   const char = layout
@@ -109,7 +133,14 @@ export function scenePrompt(
     : '{"id": "登場角色的 id", "position": "left | center | right", "prompt": "這個角色"}'
   const extra = layout ? ', "items": [{"label": "object", "caption": "她的右手……", "x": [左, 右], "y": [上, 下]}], "negative": "這張圖專屬的負面標籤"' : ''
   const one = `{"rating": "general | suggestive | explicit", "scene": "整體畫面", "characters": [${char}]${extra}}`
-  const head = !seg
+  const head = revise
+    ? [
+        '你是遊戲插圖的分鏡師。玩家要改一張已經畫好的插圖：使用者會給你原本的分鏡與玩家想改的地方，照原本的分鏡改寫，交給 AI 重新生圖。',
+        '只改玩家要求的部分，以及跟著要改的地方（例如換了動作，位置、互動與鏡頭也要對得上）；其他（人物外貌、場景、光線）照原本的寫，寫法也照原本的。玩家的要求和日誌衝突時以玩家的為準。',
+        '只輸出一個 JSON 物件，不要任何說明或程式碼框：',
+        one,
+      ]
+    : !seg
     ? [
         '你是遊戲插圖的分鏡師。依使用者給的冒險日誌，設計一張最能代表這段經過的插圖，交給 AI 生圖。',
         '只輸出一個 JSON 物件，不要任何說明或程式碼框：',
@@ -118,7 +149,7 @@ export function scenePrompt(
     : [
         `你是遊戲插圖的分鏡師。使用者給的冒險日誌正文已經分段、標上編號；依正文設計插在段落之間的插圖，交給 AI 生圖。`,
         seg.after
-          ? `玩家指定了 ${seg.after.length} 個位置：${seg.after.map((a) => `第 ${a + 1} 段之後`).join('、')}。每個位置畫一張，after 照寫那個段落的編號；每張畫「上一張之後到這一段為止」的內容裡最有代表性的瞬間。${seg.kept?.length ? `${seg.kept.map((a) => `第 ${a + 1} 段之後`).join('、')}已經有插圖（不用畫），也算「上一張」：不要再畫那些插圖之前的內容。` : ''}${seg.from ? `第 ${seg.from + 1} 段起是這次續寫的段落：只畫續寫的內容，不要畫第 ${seg.from + 1} 段之前的內容。` : ''}`
+          ? `玩家指定了 ${seg.after.length} 個位置：${seg.after.map((a) => `第 ${a + 1} 段之後`).join('、')}。每個位置畫一張，after 照寫那個段落的編號；每張畫「上一張之後到這一段為止」的內容裡最有代表性的瞬間。${seg.kept?.length ? `${seg.kept.map((a) => `第 ${a + 1} 段之後`).join('、')}已經有插圖（不用畫），也算「上一張」：不要再畫那些插圖之前的內容。` : ''}${seg.from ? `第 ${seg.from + 1} 段起是這次續寫的段落：只畫續寫的內容，不要畫第 ${seg.from + 1} 段之前的內容。` : ''}${notes.length ? `\n玩家在這些位置補充了想畫的方向，照著畫（和正文衝突時以玩家的為準）：\n${notes.map(([a, n]) => `- 第 ${a + 1} 段之後：${n}`).join('\n')}` : ''}`
           : seg.count === 1
             ? '挑出最能代表這段經過的一刻，畫一張，插在那一刻所在的段落之後（after 是那個段落的編號）。'
             : `挑出 1～${seg.count} 個畫面差別最大的時刻（例如進場、衝突的高潮、收尾），每個時刻一張，依時間順序，插在那一刻所在的段落之後（after 是那個段落的編號）。不要兩張畫同一件事；正文短、場面單純時少畫幾張。`,
@@ -154,9 +185,11 @@ export function scenePrompt(
     report.narration?.player_intent ? `玩家描述的做法：${report.narration.player_intent}` : '',
     adult ? `這段是成人場景：${adultSceneText(report)}` : '',
     seg ? `\n日誌正文（已分段）：\n${numberedParagraphs(seg.paragraphs)}` : opts.narration ? `\n日誌正文：\n${opts.narration.slice(0, 1500)}` : '',
+    revise?.moment ? `\n這張插圖畫的是這一段：\n${revise.moment.slice(0, 800)}` : '',
     '\n可以登場的人：',
     ...cast.map((c) => `- id: ${c.id}｜${c.player ? '主角' : '其他人'}｜${c.description}`),
     ...monsterScene(state, report),
+    ...(revise ? [`\n原本的分鏡：\n${planJson(revise.plan)}`, `\n玩家想改的地方：${revise.note.trim().slice(0, SCENE_NOTE_MAX)}`] : []),
   ].filter(Boolean).join('\n')
   return { system, user }
 }

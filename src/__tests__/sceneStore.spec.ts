@@ -239,4 +239,43 @@ describe('segmented illustrations', () => {
     expect(t.scenes.plans[key]?.scene).toBe('night')
     expect(t.scenes.layout(t.base, paragraphs()).inline[1]).toEqual([key])
   })
+  it('manual: a note on a new spot goes into the plan request; a note on an existing spot redraws it as a new version of the same image', async () => {
+    const t = setup()
+    t.image.sceneCount = '1'
+    replies.push(JSON.stringify({ images: [img(1, 'door')] }))
+    await t.scenes.generate(t.game.state!, t.report)
+    const [door] = t.scenes.layout(t.base, paragraphs()).inline[0]!
+    replies.push(JSON.stringify({ images: [img(1, 'door from behind'), img(3, 'night')] }))
+    await t.scenes.generate(t.game.state!, t.report, { after: [0, 2], notes: { 0: '從背後看', 2: '只畫兩人的剪影', 3: '沒勾的位置不算' } })
+    const sys = prompts[1]!.system
+    expect(sys).toContain('指定了 2 個位置：第 1 段之後、第 3 段之後。')
+    expect(sys).toContain('- 第 1 段之後：從背後看')
+    expect(sys).toContain('- 第 3 段之後：只畫兩人的剪影')
+    expect(sys).not.toContain('沒勾的位置不算')
+    expect(sys).not.toContain('已經有插圖')
+    const layout = t.scenes.layout(t.base, paragraphs())
+    // 重畫的那張還是同一個 key，換成新的分鏡；之前的留成一版
+    expect(layout.inline[0]).toEqual([door])
+    expect(t.scenes.plans[door!]?.scene).toBe('door from behind')
+    expect((await usePortraits().loadVersions(door!, false)).length).toBe(2)
+    expect(t.scenes.plans[layout.inline[2]![0]!]?.scene).toBe('night')
+  })
+
+  it('advanced: replan sends the original plan and the note, and returns the new plan and prompt without drawing', async () => {
+    const t = setup()
+    replies.push(JSON.stringify({ images: [img(2, 'night talk')] }))
+    await t.scenes.generate(t.game.state!, t.report)
+    const key = t.scenes.keysOf(t.base)[0]!
+    const before = renders
+    replies.push(JSON.stringify({ rating: 'general', scene: 'night talk, from behind', characters: [] }))
+    const out = await t.scenes.replan(t.game.state!, key, '改成從背後看', undefined)
+    expect(prompts[1]!.system).toContain('玩家要改一張已經畫好的插圖')
+    expect(prompts[1]!.user).toContain('"scene":"night talk"')
+    expect(prompts[1]!.user).toContain('玩家想改的地方：改成從背後看')
+    expect(prompts[1]!.user).toContain('這張插圖畫的是這一段：\n莉娜朝你揮手。')
+    expect(out.plan.scene).toBe('night talk, from behind')
+    expect(out.prompt).toContain('from behind')
+    expect(renders).toBe(before)
+    await expect(t.scenes.replan(t.game.state!, key, '  ', undefined)).rejects.toThrow('寫一句')
+  })
 })
