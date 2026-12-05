@@ -29,6 +29,17 @@ export function cohabitantsOf(state: GameState, homeId: string): NpcRecord[] {
   return Object.values(state.npcs ?? {}).filter((r) => r.cohabit?.home === homeId && !r.dead)
 }
 
+/**
+ * 這棟房子最多住幾個同居的人：房子種類的上限，加蓋的每一層（比原本的地上層數多出來的）再 + per_extra_floor
+ * （玩家回報：擴建樓層不能增加居住人數）
+ */
+export function cohabitCap(home: Pick<Home, 'district' | 'areas'>): number {
+  const r = rules()
+  const above = Object.values(home.areas ?? {}).filter((a) => a.homeFloor !== 'basement').length
+  const extra = Math.max(0, above - (homeRules.districts[home.district]?.floors ?? above))
+  return (r.caps[home.district] ?? 2) + extra * (r.per_extra_floor ?? 0)
+}
+
 /** 這個人現在在隊伍裡 */
 const inParty = (state: GameState, id: string) => state.party.some((m) => m.id === id)
 
@@ -86,7 +97,7 @@ function placeHome(state: GameState, home: Home, rec: NpcRecord) {
 
 /** 搬進哪一棟：站在自己的房子裡就是這一棟，否則是這座城裡還能住人的第一棟 */
 export function cohabitHome(state: GameState): Home | undefined {
-  const ok = (h: Home) => !h.master && cohabitantsOf(state, h.id).length < (rules().caps[h.district] ?? 2) && !!freeBed(state, h)
+  const ok = (h: Home) => !h.master && cohabitantsOf(state, h.id).length < cohabitCap(h) && !!freeBed(state, h)
   const here = ownHomeOfArea(state, currentArea(state))
   if (here) return ok(here) ? here : undefined
   return Object.values(state.homes ?? {}).find((h) => h.location === state.location && ok(h))
@@ -117,7 +128,7 @@ export function cohabitRefusal(state: GameState, id: string): string | undefined
   if (!cohabitHome(state)) {
     const mine = Object.values(state.homes ?? {}).filter((h) => h.location === state.location && !h.master)
     if (!mine.length) return '這座城沒有你的房子'
-    return mine.some((h) => cohabitantsOf(state, h.id).length < (rules().caps[h.district] ?? 2)) ? '房子裡沒有空的床' : '房子已經住滿了'
+    return mine.some((h) => cohabitantsOf(state, h.id).length < cohabitCap(h)) ? '房子裡沒有空的床' : '房子已經住滿了'
   }
   return undefined
 }

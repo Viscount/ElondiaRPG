@@ -15,7 +15,7 @@ import { cellAt, CELL_NAME, cellName, position } from '@/engine/grid'
 import { affinityTable, itemValue, type InteractionKind } from '@/engine/interactions'
 import { CURRENCY, formatMoney } from '@/engine/money'
 import { npcRecord, npcTitle } from '@/engine/npcs'
-import { isGuarded, isHostile, isUnhireable, type PresentNpc } from '@/engine/population'
+import { isGuarded, isHostile, isUnhireable, tiedTo, type PresentNpc } from '@/engine/population'
 import { npcActivity } from '@/engine/activities'
 import { inActiveSquad } from '@/engine/squads'
 import { jobName, staffInviteDc, staffInviteRefusal } from '@/engine/staff'
@@ -301,6 +301,11 @@ function squadAct(kind: 'invite' | 'squad_join', p: PresentNpc) {
                     <option v-for="j in STAFF_JOBS" :key="j" :value="j">{{ jobName(j) }}</option>
                   </select>
                   <button class="small" :disabled="busy || !!staffInviteRefusal(s, p.rec.id)" :title="staffInviteRefusal(s, p.rec.id) ?? `請他來你家當${jobName(staffJob[p.rec.id] ?? 'maid')}・魅力檢定，參考 DC ${staffInviteDc(s, p.rec.id)}`" @click="inviteStaff(p)"><GameIcon name="home" :size="13" />請他來家裡做事</button>
+                </template>
+                <!-- 待在地標的人（太后、太妃……）列在職員裡：按鈕停用，原因直接寫出來（得待在哪裡） -->
+                <template v-else-if="hasHomeHere && p.kind === 'commoner' && p.staff && !p.rec.staff && !bound && tiedTo(p.rec)?.kind === 'post'">
+                  <button class="small" disabled :title="staffInviteRefusal(s, p.rec.id)"><GameIcon name="home" :size="13" />請他來家裡做事</button>
+                  <span class="small muted why">{{ staffInviteRefusal(s, p.rec.id) }}</span>
                 </template>
                 <button v-if="canAskCohabit(p.rec)" class="small" :disabled="busy || !!cohabitRefusal(s, p.rec.id)" :title="cohabitRefusal(s, p.rec.id) ?? `請他搬進你的房子一起住・魅力檢定，參考 DC ${cohabitDc(s, p.rec.id)}`" @click="inviteCohabit(p)"><GameIcon name="heart" :size="13" />邀請他搬進來</button>
                 <details class="more">

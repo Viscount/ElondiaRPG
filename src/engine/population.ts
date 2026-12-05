@@ -8,7 +8,7 @@
 
 import { geography, npcClassWeight, landmarkDef, landmarkTypes, locationById, namedNpcById, npcs as namedNpcs, npcTags, population, specialMaps, tagsExclusive, type Haunt, type Location, type NpcKind } from './data'
 import {
-  areaKeyName, currentArea, DUNGEON_LAYERS, findKind, layerKey, outskirtsKey, position, settlementBlocks, zonesOf, type Area, type CellKind, type Zone,
+  areaKeyName, currentArea, DUNGEON_LAYERS, findKind, layerKey, outskirtsKey, position, settlementArea, settlementBlocks, zonesOf, type Area, type CellKind, type Zone,
 } from './grid'
 import { generateNpc, hashString, inLeadEvent, npcKind, npcRecord, npcSpot, occupationFor, pickNpcClass, registerNpc, weightedPick } from './npcs'
 import { lineageJobs } from './traits'
@@ -303,8 +303,30 @@ export function areaOf(state: GameState, rec: NpcRecord, day = state.time.day, a
 /** 東大陸（炎華之地）的地區：「今天在哪」跨大陸時另外註明 */
 const EAST = new Set(['yanhua_south', 'yanhua_north'])
 const continentOf = (region: string | undefined) => (region && EAST.has(region) ? '炎華之地' : '中央大陸')
-function regionOfArea(key: string): string | undefined {
-  const locId = key.startsWith('sm/') ? specialMaps[key.slice(3)]?.location : key.split('/')[0]
+/** 房子（home/<房子 id>/<樓層>）：哪一棟、在哪一座城（區域 key 的第一段是 home，不是地點） */
+function homeOfKey(state: GameState, key: string) {
+  return key.startsWith('home/') ? state.homes?.[key.split('/')[1]!] : undefined
+}
+
+/**
+ * 區域的名字：房子寫成和留守夥伴一樣的「阿爾貝納「後宮1（聯邦市集）」」（away.ts 的 awayLabel；
+ * 玩家回報：同居的人只寫「某處的房子」，還說不在這片大陸，找人不方便）
+ */
+function placeName(state: GameState, key: string, rec?: NpcRecord): string {
+  const home = homeOfKey(state, key)
+  if (!home) return areaKeyName(key)
+  const town = locationById(home.location)?.name ?? '某座城'
+  const block = settlementArea(home.lot.area)?.name.split('・').at(-1)
+  const name = block ? `${home.name}（${block}）` : home.name
+  const label = home.name.includes(town) ? name : `${town}「${name}」`
+  if (rec?.cohabit?.home === home.id) return `住在${label}`
+  if (rec?.staff?.home === home.id) return `在${label}做事`
+  return label
+}
+
+function regionOfArea(state: GameState, key: string): string | undefined {
+  const home = homeOfKey(state, key)
+  const locId = home ? home.location : key.startsWith('sm/') ? specialMaps[key.slice(3)]?.location : key.split('/')[0]
   return locId ? geography.locations.find((l) => l.id === locId)?.region : undefined
 }
 
@@ -316,12 +338,12 @@ export function whereaboutsText(state: GameState, rec: NpcRecord, allies?: AllyP
   if (rec.dead) return '已經不在人世'
   // 被制伏、倒在地上等你處置的人：在你手上（處置完之前不能離開，通常就在身邊）
   const held = state.captives?.npcs.includes(rec.id) ? state.captives.area : undefined
-  if (held) return held === currentArea(state).key ? '被你制伏，在身邊' : `被你制伏，在${areaKeyName(held)}`
+  if (held) return held === currentArea(state).key ? '被你制伏，在身邊' : `被你制伏，在${placeName(state, held)}`
   const key = areaOf(state, rec, state.time.day, allies)
   if (!key) return '行蹤不明'
   const here = currentArea(state).key === key
-  const name = areaKeyName(key)
-  const there = continentOf(regionOfArea(key))
+  const name = placeName(state, key, rec)
+  const there = continentOf(regionOfArea(state, key))
   const mine = continentOf(locationById(state.location).region)
   return `${here ? '就在這一帶：' : ''}${name}${there !== mine ? `（在${there}，不在這片大陸）` : ''}`
 }
