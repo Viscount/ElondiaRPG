@@ -142,6 +142,8 @@ describe('邀請他搬進來', () => {
     const base = homeRules.cohabit.caps[home.district]
     expect(cohabitCap(home)).toBe(base)
     startExpansion(state, 'floor')
+    // 施工中的那一層還不算（開工時就加進房子，但走不進去）
+    expect(cohabitCap(state.homes![home.id]!)).toBe(base)
     advanceTime(state, 24 * (homeRules.expand.floor.days + 1))
     settleConstruction(state)
     const now = state.homes![home.id]!

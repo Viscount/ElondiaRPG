@@ -146,7 +146,7 @@ exports[`world editor round trip > family: opening and saving without changes ke
 
 exports[`world editor round trip > homes: opening and saving without changes keeps the data 1`] = `
 {
-  "homes": "b26e5b738a04",
+  "homes": "1ccc5206c8d0",
 }
 `;
 

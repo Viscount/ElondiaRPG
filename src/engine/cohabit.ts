@@ -31,11 +31,13 @@ export function cohabitantsOf(state: GameState, homeId: string): NpcRecord[] {
 
 /**
  * 這棟房子最多住幾個同居的人：房子種類的上限，加蓋的每一層（比原本的地上層數多出來的）再 + per_extra_floor
- * （玩家回報：擴建樓層不能增加居住人數）
+ * （玩家回報：擴建樓層不能增加居住人數）；施工中的那一層蓋好才算
  */
-export function cohabitCap(home: Pick<Home, 'district' | 'areas'>): number {
+export function cohabitCap(home: Pick<Home, 'district' | 'areas' | 'construction'>): number {
   const r = rules()
-  const above = Object.values(home.areas ?? {}).filter((a) => a.homeFloor !== 'basement').length
+  // 加蓋的樓層開工時就加進房子（施工中走不進去）：蓋好之前不算
+  const building = home.construction?.kind === 'floor' ? home.construction.area : undefined
+  const above = Object.entries(home.areas ?? {}).filter(([k, a]) => k !== building && a.homeFloor !== 'basement').length
   const extra = Math.max(0, above - (homeRules.districts[home.district]?.floors ?? above))
   return (r.caps[home.district] ?? 2) + extra * (r.per_extra_floor ?? 0)
 }
