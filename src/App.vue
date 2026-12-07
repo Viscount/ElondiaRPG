@@ -60,6 +60,7 @@ const game = useGame()
 // 成人向開關變更時重畫遊戲畫面（娼館／按摩店等名稱）
 const settings = useSettings()
 const inCombat = computed(() => !!game.state?.combat)
+const advancedCombat = computed(() => inCombat.value && !isMobile.value && settings.advancedCombatPresentation)
 const pendingSkills = computed(() => game.state?.party.some((m) => m.pendingAbilityChoices?.length || m.attrPoints > 0) ?? false)
 const suggestionCount = computed(() => game.state?.suggestions?.length ?? 0)
 // 需要回應的事件（事件視窗關著時在上方提醒）
@@ -352,12 +353,12 @@ onBeforeUnmount(() => {
   <PromptsView v-if="game.state && tab === 'prompts'" />
   <ContentView v-if="game.state && tab === 'content'" />
 
-  <main v-if="game.state && !isMobile" v-show="tab === 'adventure'" class="game" :class="{ combat: inCombat }">
+  <main v-if="game.state && !isMobile" v-show="tab === 'adventure'" class="game" :class="{ combat: inCombat, 'advanced-combat-layout': advancedCombat }">
     <nav v-if="narrow && !inCombat" class="panel side-tabs">
       <button :class="{ active: sideTab === 'map' }" @click="sideTab = 'map'"><GameIcon name="map" :size="15" />地圖／隊伍</button>
       <button :class="{ active: sideTab === 'here' }" @click="sideTab = 'here'"><GameIcon name="users" :size="15" />這裡／地點</button>
     </nav>
-    <aside v-show="showLeft" class="left">
+    <aside v-if="!advancedCombat" v-show="showLeft" class="left">
       <MapPanel />
       <PartyStrip @open="openCharacter" />
       <RoadPanel v-if="game.state.road && !inCombat" />
@@ -368,7 +369,7 @@ onBeforeUnmount(() => {
     </aside>
 
     <section class="center">
-      <nav class="panel toolbar">
+      <nav v-if="!advancedCombat" class="panel toolbar">
         <button class="ghost" @click="showParty = true"><GameIcon name="users" :size="20" />隊伍<span v-if="pendingSkills" class="note">可升級</span></button>
         <button class="ghost" @click="showInventory = true"><GameIcon name="backpack" :size="20" />行囊</button>
         <button class="ghost" :title="suggestionCount ? `${suggestionCount} 則提議` : ''" @click="showRelations = true"><GameIcon name="heart" :size="20" />關係<span v-if="suggestionCount" class="badge">{{ suggestionCount }}</span></button>
@@ -377,7 +378,7 @@ onBeforeUnmount(() => {
         <button v-if="enslaved" class="ghost" :title="canAskMaster ? '可以請求主人讓你出門、出城或延長許可' : ''" @click="showContract = true"><GameIcon name="lock" :size="20" />契約<span v-if="canAskMaster" class="note">可請求</span></button>
         <button v-if="ownsSlaves" class="ghost" @click="openSlaves()"><GameIcon name="link" :size="20" />奴隸</button>
       </nav>
-      <CombatView v-if="inCombat" />
+      <CombatView v-if="inCombat" :key="game.state.combat?.id" />
       <LogView v-else @settings="openSettings('models')" />
     </section>
 
@@ -500,6 +501,7 @@ onBeforeUnmount(() => {
   overscroll-behavior: contain; scrollbar-width: thin; padding-right: 2px;
 }
 .game.combat { grid-template-areas: 'left center center'; }
+.game.combat.advanced-combat-layout { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'center'; }
 .side-tabs { grid-area: tabs; display: flex; padding: 0; margin: 0; }
 .side-tabs button {
   flex: 1; display: inline-flex; justify-content: center; align-items: center; gap: 6px; padding: 8px; border: none; border-radius: 0;

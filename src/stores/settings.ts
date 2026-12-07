@@ -168,6 +168,8 @@ interface SavedSettings {
   uiLanguage: UiLanguage
   /** 畫面特效；auto 跟著系統的「減少動態效果」 */
   effects: FxLevel | 'auto'
+  /** 使用高級戰鬥演出（預設關閉） */
+  advancedCombatPresentation: boolean
   /** 戰鬥中新回合、輪到敵方、輪到我方時的提示橫幅（特效關閉時也不顯示） */
   turnBanner: boolean
   /** 「這裡的人」預設摺起來：不因為身邊有人自動展開，要自己點開 */
@@ -236,6 +238,7 @@ function defaults(): SavedSettings {
     uiLanguage: 'zh-Hant',
     loreBudget: 12000,
     effects: 'auto',
+    advancedCombatPresentation: false,
     turnBanner: true,
     peopleCollapsed: false,
     background: true,
@@ -348,6 +351,7 @@ export const useSettings = defineStore('settings', () => {
   watch(uiLanguage, applyUiLanguage, { immediate: true })
   const loreBudget = ref(initial.loreBudget)
   const effects = ref(initial.effects)
+  const advancedCombatPresentation = ref(initial.advancedCombatPresentation === true)
   const turnBanner = ref(initial.turnBanner !== false)
   const peopleCollapsed = ref(initial.peopleCollapsed === true)
   /** 實際用的特效等級 */
@@ -361,7 +365,7 @@ export const useSettings = defineStore('settings', () => {
   const panelOpacity = ref(initial.panelOpacity)
 
   watch(
-    [sources, routes, judgeWritesNarrative, narrateKinds, aiNarration, aiJudge, aiDesign, abilityRerolls, longRestGap, stepMinutes, creationGearBudget, logKeep, contentFilters, defeatAdult, defeatCompanion, mascBodyContent, npcLife, npcLifeDays, npcLifeAi, sexRecordAi, sexRecords, npcPairs, npcLoyalAffinity, leadPoolDays, judgeTimeoutMin, monsterGirl, monsterGirlChance, storyBoard, defeatAlways, backupBeforeSwitch, language, uiLanguage, loreBudget, effects, turnBanner, peopleCollapsed, background, backgroundBrightness, panelOpacity],
+    [sources, routes, judgeWritesNarrative, narrateKinds, aiNarration, aiJudge, aiDesign, abilityRerolls, longRestGap, stepMinutes, creationGearBudget, logKeep, contentFilters, defeatAdult, defeatCompanion, mascBodyContent, npcLife, npcLifeDays, npcLifeAi, sexRecordAi, sexRecords, npcPairs, npcLoyalAffinity, leadPoolDays, judgeTimeoutMin, monsterGirl, monsterGirlChance, storyBoard, defeatAlways, backupBeforeSwitch, language, uiLanguage, loreBudget, effects, advancedCombatPresentation, turnBanner, peopleCollapsed, background, backgroundBrightness, panelOpacity],
     () => {
       const data: SavedSettings = {
         sources: sources.value,
@@ -403,6 +407,7 @@ export const useSettings = defineStore('settings', () => {
         uiLanguage: uiLanguage.value === 'zh-Hans' ? 'zh-Hans' : 'zh-Hant',
         loreBudget: loreBudget.value,
         effects: effects.value,
+        advancedCombatPresentation: advancedCombatPresentation.value,
         turnBanner: turnBanner.value !== false,
         peopleCollapsed: peopleCollapsed.value === true,
         background: background.value !== false,
@@ -502,7 +507,7 @@ export const useSettings = defineStore('settings', () => {
   const logKeepLimit = () => Math.max(50, Math.min(5000, Math.floor(Number(logKeep.value) || 200)))
 
   return {
-    sources, routes, judgeWritesNarrative, narrateKinds, autoNarrates, aiNarration, aiJudge, aiDesign, judgesWithAi, designs, abilityRerolls, rerollLimit, longRestGap, stepMinutes, creationGearBudget, gearBudget, logKeep, logKeepLimit, contentFilters, defeatAdult, defeatCompanion, mascBodyContent, npcLife, npcLifeDays, npcLifeAi, sexRecordAi, sexRecords, npcPairs, npcLoyalAffinity, leadPoolDays, judgeTimeoutMin, monsterGirl, monsterGirlChance, storyBoard, defeatAlways, backupBeforeSwitch, language, uiLanguage, loreBudget, effects, effectsLevel, turnBanner, peopleCollapsed, background, backgroundBrightness, panelOpacity,
+    sources, routes, judgeWritesNarrative, narrateKinds, autoNarrates, aiNarration, aiJudge, aiDesign, judgesWithAi, designs, abilityRerolls, rerollLimit, longRestGap, stepMinutes, creationGearBudget, gearBudget, logKeep, logKeepLimit, contentFilters, defeatAdult, defeatCompanion, mascBodyContent, npcLife, npcLifeDays, npcLifeAi, sexRecordAi, sexRecords, npcPairs, npcLoyalAffinity, leadPoolDays, judgeTimeoutMin, monsterGirl, monsterGirlChance, storyBoard, defeatAlways, backupBeforeSwitch, language, uiLanguage, loreBudget, effects, effectsLevel, advancedCombatPresentation, turnBanner, peopleCollapsed, background, backgroundBrightness, panelOpacity,
     sourceReady, sourceIndex, sourceFor, ready, splitJudgeNarrative, narrationFeature, copySource, addSource, removeSource,
   }
 })

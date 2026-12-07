@@ -6,10 +6,10 @@ import {
   type Combatant,
 } from '@/engine/combat'
 import { luckyThreshold } from '@/engine/character'
-import { abilityDef, combatRules, damageTypeName, lewdRules, describeStatus, monsterTraits, statusDef, type AbilityDef } from '@/engine/data'
+import { abilityDef, combatRules, damageTypeName, lewdRules, describeStatus, locationById, monsterTraits, statusDef, type AbilityDef } from '@/engine/data'
 import { upcastText } from '@/engine/upcast'
 import { describeCombatLine } from '@/narrator/describe'
-import { banner, climaxBreath, fxOn, type BannerKind, flash, floatText, lustHit, screenFlash, screenShake, shake, shatter } from '@/fx/fx'
+import { banner, climaxBreath, fxFull, fxOn, type BannerKind, flash, floatText, lustHit, screenFlash, screenShake, shake, shatter } from '@/fx/fx'
 import { BUFF_COLOR, CRIT_COLOR, DEBUFF_COLOR, HEAL_COLOR, LUST_COLOR, MISS_COLOR, PHYSICAL_COLOR, cuesFor, unplayedHpDelta, unplayedLustDelta } from '@/fx/combatFx'
 import type { TimelineEntry } from '@/engine/types'
 import { useGame } from '@/stores/game'
@@ -21,14 +21,21 @@ import BottomSheet from './mobile/BottomSheet.vue'
 import SwipeTabs from './mobile/SwipeTabs.vue'
 import { isMobile } from './mobile/mobile'
 import AbilityCategoryChips from './ui/AbilityCategoryChips.vue'
-import { abilityCategory, isAbilityCategory } from '@/engine/abilityCategory'
+import { ABILITY_CATEGORIES, abilityCategory, isAbilityCategory } from '@/engine/abilityCategory'
 import { COMBAT_ITEM_KINDS, combatItemKind } from '@/engine/combat'
 import type { AbilityCategoryId } from '@/engine/data'
 import { vMarquee } from './marquee'
+import CombatFormation from './combat/CombatFormation.vue'
+import CombatPortrait from './combat/CombatPortrait.vue'
+import CombatantDetails from './combat/CombatantDetails.vue'
+import { cutInForAbility, type CombatCutIn } from './combat/presentation'
+import { backgroundFor } from './fx/backgrounds'
 
 const emit = defineEmits<{ finished: []; open: [what: 'party' | 'settings'] }>()
 const game = useGame()
+const settings = useSettings()
 const combat = computed(() => game.state!.combat!)
+const advanced = computed(() => !isMobile.value && settings.advancedCombatPresentation)
 // 仇恨值：敵人選目標的機率（不是絕對的）
 const shares = computed(() => threatShares(combat.value))
 const actor = computed(() => currentActor(combat.value))
@@ -44,12 +51,12 @@ const pending = ref<{ kind: 'attack' } | { kind: 'struggle' } | { kind: 'ability
 // 升環：選要用幾環施放下一個法術（null＝自動，用最低可用的）；施放後、換人時回到自動
 const upcastPick = ref<number | null>(null)
 watch(() => actor.value?.id, () => { upcastPick.value = null })
-/** 能選的環數：第 2 環以上、還有剩的 */
-const upcastCircles = computed(() => {
+const spellSlots = computed(() => {
   const a = actor.value
   if (!a || !a.abilities.some((id) => abilityDef(id).type === 'spell')) return []
-  return a.slotMax.map((max, i) => ({ circle: i + 1, left: a.slots[i] ?? 0, max })).filter((x) => x.circle > 1 && x.max > 0)
+  return a.slotMax.map((max, i) => ({ circle: i + 1, left: a.slots[i] ?? 0, max })).filter((x) => x.max > 0)
 })
+const upcastCircles = computed(() => spellSlots.value.filter((slot) => slot.circle > 1))
 /** 這個法術要指定的環數（選的比法術本身高才算升環） */
 function wantedCircle(a: AbilityDef): number | undefined {
   return a.type === 'spell' && upcastPick.value !== null && upcastPick.value > (a.circle ?? 1) ? upcastPick.value : undefined
@@ -80,8 +87,7 @@ const AP_PIPS_MAX = 8
 const bound = computed(() => (actor.value ? struggleTargets(combat.value, actor.value) : []))
 const struggleTitle = computed(() => bound.value.map((t) => `${t.id === actor.value?.id ? '掙脫' : `撕開${t.name}身上的`}拘束：DC ${struggleDc(combat.value, actor.value!, t)}`).join('\n'))
 function struggle() {
-  if (bound.value.length === 1) send({ type: 'struggle', target: bound.value[0]!.id })
-  else pending.value = { kind: 'struggle' }
+  aim({ kind: 'struggle' })
 }
 
 // 道具：行囊裡可以在戰鬥中使用的東西
@@ -151,6 +157,7 @@ const groups = computed(() => {
 })
 
 function reason(a: AbilityDef): string | null {
+  if (advanced.value && a.type === 'spell' && upcastPick.value !== null && upcastPick.value < (a.circle ?? 1)) return `至少需要 ${a.circle} 環`
   return actor.value ? unusableReason(combat.value, actor.value, a.id, wantedCircle(a)) : '不是你的回合'
 }
 
@@ -166,9 +173,20 @@ function costText(a: AbilityDef): string {
 }
 
 function send(action: Parameters<typeof game.act>[0]) {
+  if (advanced.value && !advancedCanAct.value) return
+  const source = actor.value
+  if (advanced.value && source) {
+    stageActorId.value = source.id
+    inspectedId.value = null
+    if ('target' in action && action.target) revealFighter(action.target)
+  }
   pending.value = null
   if (action.type === 'ability' && abilityDef(action.ability).type === 'spell') upcastPick.value = null
-  game.act(action)
+  const resolved = game.act(action)
+  if (advanced.value && source && resolved && action.type === 'ability' && fxOn()) {
+    const art = cutInForAbility(action.ability, source.npcId ?? source.id)
+    if (art) startCutIn(source, abilityDef(action.ability).name, art)
+  }
 }
 
 /** 法術按鈕的滑鼠提示：說明、升環、不能用的原因 */
@@ -201,6 +219,7 @@ const holding = ref(false)
 let holdTimer: ReturnType<typeof setTimeout> | undefined
 function holdStart(e?: Event) {
   if (e instanceof PointerEvent && e.button !== 0) return
+  if (advanced.value && !advancedCanAct.value) return
   if (holding.value) return
   holding.value = true
   holdTimer = setTimeout(() => {
@@ -217,6 +236,11 @@ onBeforeUnmount(holdCancel)
 
 /** 開始選目標；只有一個可選的目標時不用再點，直接對它出手 */
 function aim(p: NonNullable<typeof pending.value>) {
+  if (advanced.value) {
+    if (!advancedCanAct.value) return
+    inspectedId.value = null
+    stageLog.value = false
+  }
   pending.value = p
   const list = targets.value
   if (list.length === 1) chooseTarget(list[0]!.id)
@@ -240,9 +264,12 @@ const isTarget = (c: Combatant) => targets.value.some((t) => t.id === c.id)
 
 // Esc 取消選目標
 function onKey(e: KeyboardEvent) {
+  if (advanced.value && e.target instanceof Element && e.target.closest('dialog')) return
   if (e.key === 'Escape' && pending.value) {
     e.preventDefault()
     pending.value = null
+  } else if (e.key === 'Escape' && advanced.value && inspectedId.value) {
+    closeInspection()
   }
 }
 onMounted(() => window.addEventListener('keydown', onKey))
@@ -258,10 +285,41 @@ function cardRef(id: string, el: unknown) {
   if (el instanceof Element) cards.set(id, el)
   else cards.delete(id)
 }
+function revealFighter(id: string) {
+  const card = cards.get(id)
+  const viewport = card?.closest<HTMLElement>('[data-combat-formation]')
+  if (!card || !viewport) return
+  const box = card.getBoundingClientRect()
+  const frame = viewport.getBoundingClientRect()
+  const left = box.left - frame.left - 2
+  const right = box.right - frame.right + 2
+  viewport.scrollLeft += left < 0 ? left : Math.max(0, right)
+}
 const hpDelta = computed(() => unplayedHpDelta(combat.value.timeline.slice(played.value)))
 /** 畫面上的 HP（還沒播到的傷害先不扣） */
 /** 高潮造成的傷害：等高潮的特效破裂之後才從 HP 條扣掉 */
 const heldHp = reactive<Record<string, number>>({})
+const cutIn = ref<{ fighter: Combatant; ability: string; art: CombatCutIn } | null>(null)
+let cutInTimer: ReturnType<typeof setTimeout> | undefined
+const stageActorId = ref<string>()
+const inspectedId = ref<string | null>(null)
+const feedbackPending = computed(() => !!cutIn.value || played.value < combat.value.timeline.length || Object.values(heldHp).some((n) => n > 0))
+const advancedCanAct = computed(() => actor.value?.side === 'party' && !feedbackPending.value)
+
+function startCutIn(fighter: Combatant, ability: string, art: CombatCutIn) {
+  cutIn.value = { fighter, ability, art }
+  cutInTimer = setTimeout(() => {
+    cutInTimer = undefined
+    cutIn.value = null
+    pump()
+  }, settings.effectsLevel() === 'lite' ? 380 : 620)
+}
+
+function clearCutIn() {
+  if (cutInTimer !== undefined) clearTimeout(cutInTimer)
+  cutInTimer = undefined
+  cutIn.value = null
+}
 const shownHp = (c: Combatant) => Math.max(0, Math.min(c.maxHp, c.hp + (hpDelta.value[c.id] ?? 0) + (heldHp[c.id] ?? 0)))
 const lustDelta = computed(() => unplayedLustDelta(combat.value.timeline.slice(played.value)))
 /** 畫面上的慾望（還沒播到的先不算）；慾望戰鬥關閉時沒有慾望條 */
@@ -273,7 +331,6 @@ const hasLustBar = (c: Combatant) => c.lustMax !== undefined && !(c.side === 'en
 const shownDown = (c: Combatant) => !isActive(c) && !(c.hp === 0 && (hpDelta.value[c.id] ?? 0) > 0)
 
 // ---- 回合提示（新回合、敵方行動、輪到我方）：排隊播，一條播完再播下一條，不疊在一起 ----
-const settings = useSettings()
 const cueQueue: [string, BannerKind][] = []
 let cueTimer: ReturnType<typeof setTimeout> | null = null
 function cue(text: string, kind: BannerKind) {
@@ -320,21 +377,73 @@ function yourTurnCue() {
 }
 
 let timer: ReturnType<typeof setTimeout> | null = null
-function step() {
+const effectTimers = new Set<ReturnType<typeof setTimeout>>()
+function delayEffect(fn: () => void, ms: number) {
+  const handle = setTimeout(() => {
+    effectTimers.delete(handle)
+    fn()
+  }, ms)
+  effectTimers.add(handle)
+}
+function clearPlayback() {
+  clearCutIn()
+  if (timer) clearTimeout(timer)
+  if (cueTimer) clearTimeout(cueTimer)
+  timer = cueTimer = null
+  cueQueue.length = 0
+  for (const handle of effectTimers) clearTimeout(handle)
+  effectTimers.clear()
+  for (const id of Object.keys(heldHp)) delete heldHp[id]
+}
+
+function step(prepared = false) {
   timer = null
   const list = combat.value.timeline
   if (played.value >= list.length) { played.value = list.length; drained(); return }
   if (!fxOn()) { played.value = list.length; drained(); return }
   const t = list[played.value]!
+  if (advanced.value && !prepared) {
+    if (cards.has(t.actor)) stageActorId.value = t.actor
+    const target = t.target ?? t.effects?.find((fx) => fx.type === 'damage' || fx.type === 'heal')?.target
+    if (target) revealFighter(target)
+    const art = cards.get(t.actor)?.querySelector<HTMLElement>('.stage-unit-art')
+    if (fxFull() && art?.animate && t.effects?.some((fx) => fx.type === 'damage')) {
+      const dx = sideOf(t.actor) === 'enemy' ? -20 : 20
+      art.animate([{ transform: 'none' }, { transform: `translateX(${dx}px) scale(1.04)`, offset: .45 }, { transform: 'none' }], { duration: 300, easing: 'ease-in-out' })
+      timer = setTimeout(() => step(true), 130)
+      return
+    }
+  }
   turnCues(t)
   played.value++
   play(t)
   // 積了很多筆（例如敵人一口氣行動完）時加快
   const backlog = list.length - played.value
+  if (advanced.value && !backlog) { drained(); return }
   timer = setTimeout(step, backlog > 6 ? 110 : 230)
 }
 function pump() {
-  if (!timer) step()
+  if (!timer && !cutIn.value) step()
+}
+
+watch([advanced, () => settings.effectsLevel()], ([on, level], [wasAdvanced]) => {
+  if (!on && !wasAdvanced) return
+  if (!on || level === 'off') clearCutIn()
+  if (level === 'off' && timer) { clearTimeout(timer); timer = null }
+  pump()
+})
+
+function effectAnchor(id: string) {
+  const card = cards.get(id)
+  if (!advanced.value || !card) return card
+  const viewport = card.closest('[data-combat-formation]')
+  if (viewport) {
+    const frame = viewport.getBoundingClientRect()
+    const box = card.getBoundingClientRect()
+    const center = (box.left + box.right) / 2
+    if (center < frame.left || center > frame.right) return
+  }
+  return card
 }
 
 function play(t: TimelineEntry) {
@@ -342,16 +451,16 @@ function play(t: TimelineEntry) {
   const cues = cuesFor(t)
   // 高潮：先播圍著卡片的粉光呼吸燈，傷害數字與倒下等它破裂之後才播
   const climaxWait = new Map<string, number>()
-  for (const cue of cues) if (cue.kind === 'climax') climaxWait.set(cue.target, Math.round(climaxBreath(cards.get(cue.target), cue.name) * 0.95))
+  for (const cue of cues) if (cue.kind === 'climax') climaxWait.set(cue.target, Math.round(climaxBreath(effectAnchor(cue.target), cue.name) * 0.95))
   const later = (target: string, fn: () => void) => {
     const wait = climaxWait.get(target)
-    if (wait) setTimeout(fn, wait)
+    if (wait) delayEffect(fn, wait)
     else fn()
   }
   for (const cue of cues) {
     switch (cue.kind) {
       case 'damage': {
-        const el = cards.get(cue.target)
+        const el = effectAnchor(cue.target)
         const show = () => {
           floatText(el, cue.amount > 0 ? `-${cue.amount}` : '0', { color: cue.amount > 0 ? cue.color : MISS_COLOR, big: cue.crit })
           if (cue.amount > 0) shake(el, cue.crit ? 2 : 1)
@@ -367,33 +476,33 @@ function play(t: TimelineEntry) {
         break
       }
       case 'heal': {
-        const el = cards.get(cue.target)
+        const el = effectAnchor(cue.target)
         floatText(el, `+${cue.amount}`, { color: HEAL_COLOR })
         flash(el, HEAL_COLOR)
         break
       }
       case 'lust': {
         // 增加：粉色閃光、像素愛心的飄字與粉色粒子；消退：愛心飄字從側邊滑過
-        const el = cards.get(cue.target)
+        const el = effectAnchor(cue.target)
         if (cue.amount > 0) lustHit(el, cue.amount, t.result === 'critical')
         else floatText(el, `${cue.amount}`, { color: LUST_COLOR, slide: true, heart: true })
         break
       }
       case 'crit':
-        floatText(cards.get(cue.target), '幸運一擊！', { color: CRIT_COLOR, top: true })
+        floatText(effectAnchor(cue.target), '幸運一擊！', { color: CRIT_COLOR, top: true })
         screenShake(field.value, 1.5)
         break
       case 'miss':
-        floatText(cards.get(cue.target), cue.text, { color: MISS_COLOR, slide: true })
+        floatText(effectAnchor(cue.target), cue.text, { color: MISS_COLOR, slide: true })
         break
       case 'fumble': {
-        const el = cards.get(cue.actor)
+        const el = effectAnchor(cue.actor)
         floatText(el, '大失敗', { color: '#c97a6e', slide: true })
         shake(el)
         break
       }
       case 'status': {
-        const el = cards.get(cue.target)
+        const el = effectAnchor(cue.target)
         const color = cue.buff ? BUFF_COLOR : DEBUFF_COLOR
         floatText(el, cue.name, { color, top: true })
         flash(el, color)
@@ -402,8 +511,8 @@ function play(t: TimelineEntry) {
       case 'down':
         // 敵人碎成像素；我方卡片的褪色下沉由 CSS 處理
         if (cue.enemy || enemyIds.has(cue.target)) {
-          const el = cards.get(cue.target)
-          later(cue.target, () => setTimeout(() => shatter(el), 180))
+          const el = effectAnchor(cue.target)
+          later(cue.target, () => delayEffect(() => shatter(el), 180))
         }
         break
       case 'climax':
@@ -423,6 +532,21 @@ function drained() {
   else if (combat.value.status === 'defeat') banner('戰敗', 'defeat')
 }
 
+watch(() => game.state?.combat, (next) => {
+  if (!advanced.value || !next) return
+  clearPlayback()
+  holdCancel()
+  played.value = next.timeline.length
+  pending.value = null
+  upcastPick.value = null
+  stageActorId.value = undefined
+  inspectedId.value = null
+  stageLog.value = false
+  shownRound = next.round
+  lastSide = undefined
+  othersActed = false
+  ended = next.status !== 'ongoing'
+})
 watch(() => combat.value.timeline.length, (n) => {
   if (n < played.value) played.value = n
   pump()
@@ -445,10 +569,7 @@ onMounted(() => {
     cueTimer = setTimeout(nextCue, boss ? 1300 : 900)
   }
 })
-onBeforeUnmount(() => {
-  if (timer) clearTimeout(timer)
-  if (cueTimer) clearTimeout(cueTimer)
-})
+onBeforeUnmount(clearPlayback)
 
 /** 倒下、撤離、已逃走 */
 function downText(c: Combatant): string {
@@ -473,7 +594,7 @@ const rounds = computed(() => {
 
 function chooseTarget(id: string) {
   const p = pending.value
-  if (!p) return
+  if (!p || (advanced.value && !targets.value.some((target) => target.id === id))) return
   if (p.kind === 'item') send({ type: 'item', item: p.item, target: id })
   else if (p.kind === 'struggle') send({ type: 'struggle', target: id })
   else send(p.kind === 'attack' ? { type: 'attack', target: id } : { type: 'ability', ability: p.ability.id, target: id, ...(p.circle ? { circle: p.circle } : {}) })
@@ -525,17 +646,16 @@ const resultText = { victory: '勝利！', defeat: '戰敗……', fled: '成功
 // ── 手機版（docs/MOBILE_UI.md 第 4 節）：我方在上、敵人在下，兩欄小卡；紀錄只露最新兩行；
 // 技能依類型分頁；長按卡片或技能看說明（電腦版的滑鼠提示）。
 const isLewd = (a: AbilityDef) => a.classes?.includes('lewd') ?? false
+const abilityTabKind = (a: AbilityDef) => isLewd(a) ? 'lewd' : a.type
+const ABILITY_TABS = [['skill', '技能'], ['spell', '法術'], ['cantrip', '戲法'], ['lewd', '色情']] as const
 function tabAbilities(id: string): AbilityDef[] {
-  const list = actorAbilities.value.filter(inCat)
-  if (id === 'skill') return list.filter((x) => x.type === 'skill' && !isLewd(x))
-  if (id === 'spell') return list.filter((x) => x.type === 'spell' && !isLewd(x)).sort((x, y) => (x.circle ?? 0) - (y.circle ?? 0))
-  if (id === 'cantrip') return list.filter((x) => x.type === 'cantrip' && !isLewd(x))
-  if (id === 'lewd') return list.filter(isLewd)
-  return []
+  const list = actorAbilities.value.filter((a) => abilityTabKind(a) === id && inCat(a))
+  if (id === 'spell') list.sort((a, b) => (a.circle ?? 0) - (b.circle ?? 0))
+  return list
 }
 interface AbilityTab { id: string; label: string; count: number }
 const abilityTabs = computed<AbilityTab[]>(() => [
-  ...([['skill', '技能'], ['spell', '法術'], ['cantrip', '戲法'], ['lewd', '色情']] as const).map(([id, label]) => ({ id, label, count: tabAbilities(id).length })),
+  ...ABILITY_TABS.map(([id, label]) => ({ id, label, count: tabAbilities(id).length })),
   { id: 'item', label: '道具', count: items.value.length },
 ].filter((t) => t.count > 0))
 const abilityTab = ref('skill')
@@ -643,10 +763,283 @@ function pickMenu(what: 'log' | 'party' | 'settings') {
   else emit('open', what)
 }
 /** 結束時的結果與按鈕：特效播完才出現 */
-const showResult = computed(() => combat.value.status !== 'ongoing' && played.value >= combat.value.timeline.length)
+const showResult = computed(() => combat.value.status !== 'ongoing'
+  && (advanced.value ? !feedbackPending.value : played.value >= combat.value.timeline.length))
+
+const stageScene = computed(() => combat.value.scene || locationById(combat.value.location).name)
+const stageBackground = computed(() => settings.background ? backgroundFor(game.state) : null)
+const stageRound = computed(() => feedbackPending.value ? combat.value.timeline[played.value - 1]?.round ?? combat.value.round : combat.value.round)
+const stageActor = computed(() => feedbackPending.value
+  ? combat.value.combatants.find((c) => c.id === stageActorId.value) ?? actor.value
+  : actor.value)
+const stageOrder = computed(() => {
+  const { order, turn, combatants } = combat.value
+  const stageTurn = stageActor.value ? order.indexOf(stageActor.value.id) : -1
+  const start = stageTurn < 0 ? turn : stageTurn
+  return [...order.slice(start), ...order.slice(0, start)]
+    .flatMap((id) => {
+      const unit = combatants.find((c) => c.id === id)
+      return unit && !shownDown(unit) ? [unit] : []
+    }).slice(0, 8)
+})
+const stageSides = computed(() => [
+  { id: 'party', label: '我方隊伍', units: party.value },
+  { id: 'enemy', label: '敵方隊伍', units: foes.value },
+])
+const stageTab = ref('basic')
+const stageTabs = computed(() => [
+  { id: 'basic', label: '基本' },
+  ...ABILITY_TABS.filter(([id]) => id === 'skill' || allAbilities.value.some((a) => abilityTabKind(a) === id))
+    .map(([id, label]) => ({ id, label: id === 'lewd' ? '慾望' : label })),
+  { id: 'item', label: '道具' },
+])
+const stageAbilities = computed(() => tabAbilities(stageTab.value))
+const stageLog = ref(false)
+const stageContinue = ref<HTMLButtonElement | null>(null)
+const inspected = computed(() => combat.value.combatants.find((c) => c.id === inspectedId.value))
+const stageSelection = computed(() => {
+  const p = pending.value
+  if (!p) return ''
+  if (p.kind === 'attack') return actor.value?.weapon.name || '攻擊'
+  if (p.kind === 'struggle') return '解除拘束'
+  if (p.kind === 'item') return p.item
+  const circle = usedCircle(p.ability)
+  return circle ? `${p.ability.name}（${circle} 環）` : p.ability.name
+})
+const stageFeedback = computed(() => {
+  if (pending.value) return `${stageSelection.value}・選擇目標（Esc 取消）`
+  if (cutIn.value) return `${cutIn.value.fighter.name}使用「${cutIn.value.ability}」。`
+  return rounds.value.at(-1)?.lines.at(-1)?.text ?? '戰鬥開始。'
+})
+
+function selectStageTab(id: string) {
+  if (stageTab.value === id) return
+  stageTab.value = id
+  pending.value = null
+}
+
+function selectStageCircle(circle: number | null) {
+  upcastPick.value = circle
+  pending.value = null
+}
+
+function openStageLog() {
+  inspectedId.value = null
+  stageLog.value = !stageLog.value
+  if (stageLog.value) void nextTick(() => log.value?.scrollTo({ top: log.value.scrollHeight }))
+}
+
+function closeInspection() {
+  if (inspectedId.value) (cards.get(inspectedId.value) as HTMLElement | undefined)?.focus()
+  inspectedId.value = null
+}
+
+function stageClick(unit: Combatant) {
+  if (pending.value) { chooseTarget(unit.id); return }
+  if (feedbackPending.value) return
+  stageLog.value = false
+  inspectedId.value = inspectedId.value === unit.id ? null : unit.id
+}
+
+function detailProps(unit: Combatant) {
+  return {
+    fighter: unit,
+    hp: shownHp(unit),
+    lust: hasLustBar(unit) ? shownLust(unit) : undefined,
+    down: downText(unit),
+    slots: slotsText(unit),
+    threat: Math.round((shares.value[unit.id] ?? 0) * 100),
+    affinities: affinityTags(unit),
+  }
+}
+
+watch(stageTabs, (tabs) => {
+  if (!tabs.some((tab) => tab.id === stageTab.value)) stageTab.value = 'basic'
+})
+watch(abCat, () => {
+  if (advanced.value && pending.value?.kind === 'ability' && !inCat(pending.value.ability)) pending.value = null
+})
+watch([advanced, () => stageActor.value?.id], ([on, id]) => {
+  if (on && id && !feedbackPending.value) revealFighter(id)
+}, { flush: 'post' })
+watch(showResult, (show) => { if (show && advanced.value) stageContinue.value?.focus() }, { flush: 'post' })
+onMounted(() => { if (advanced.value && actor.value) revealFighter(actor.value.id) })
 </script>
 
 <template>
+  <section v-if="advanced" class="advanced-combat" aria-label="高級戰鬥演出">
+    <header class="stage-header">
+      <GameIcon name="sword" :size="20" />
+      <h2>{{ stageScene }}</h2>
+      <span class="tag round">第 {{ stageRound }} 回合</span>
+      <button type="button" class="small stage-log-button" :aria-expanded="stageLog" @click="openStageLog"><GameIcon name="scroll" :size="15" />戰報</button>
+    </header>
+
+    <div
+      ref="field"
+      class="stage-field"
+      :class="{ lost: showResult && combat.status === 'defeat' }"
+      :style="stageBackground ? { '--stage-backdrop': `url(${JSON.stringify(stageBackground)})`, '--stage-brightness': settings.backgroundBrightness / 100 } : undefined"
+    >
+      <div class="stage-initiative">
+        <span class="small muted">行動順序</span>
+        <ol aria-label="行動順序">
+          <li v-for="unit in stageOrder" :key="unit.id" :class="[unit.side, { acting: stageActor?.id === unit.id }]" :title="unit.name" :aria-label="unit.name" :aria-current="stageActor?.id === unit.id ? 'true' : undefined">
+            <CombatPortrait :fighter="unit" />
+          </li>
+        </ol>
+      </div>
+
+      <div class="stage-formations" :inert="showResult">
+        <CombatFormation v-for="side in stageSides" :key="side.id" :label="side.label" :count="side.units.length" :class="side.id">
+          <button
+            v-for="unit in side.units" :key="unit.id" :ref="(el) => cardRef(unit.id, el)"
+            type="button" class="stage-unit" :data-fighter-id="unit.id"
+            :class="{ acting: stageActor?.id === unit.id, targetable: isTarget(unit), down: shownDown(unit), headliner: unit.headliner }"
+            :aria-label="`${unit.name}・等級 ${unit.level}・HP ${shownHp(unit)}/${unit.maxHp}${isTarget(unit) ? '・可選目標' : downText(unit) ? `・${downText(unit)}` : ''}`"
+            :aria-disabled="pending && !isTarget(unit) ? 'true' : undefined"
+            @click="stageClick(unit)"
+          >
+            <span class="stage-unit-art"><CombatPortrait :fighter="unit" /></span>
+            <span class="stage-ring" aria-hidden="true" />
+            <span class="stage-unit-name" :title="unit.name">
+              <span class="stage-unit-label">{{ unit.name }}</span>
+              <span class="tag stage-unit-level">Lv.{{ unit.level }}</span>
+            </span>
+            <span class="bar stage-hp" aria-hidden="true"><span class="ghost" :style="{ width: pct(shownHp(unit), unit.maxHp) }" /><span class="fill" :style="{ width: pct(shownHp(unit), unit.maxHp) }" /></span>
+            <span class="stage-unit-vitals">{{ shownHp(unit) }} / {{ unit.maxHp }} HP<template v-if="unit.tempHp"> +{{ unit.tempHp }}</template></span>
+            <span v-if="hasLustBar(unit)" class="stage-unit-lust"><span class="bar lust"><span class="fill" :style="{ width: pct(shownLust(unit), effectiveLustMax(unit)) }" /></span>♥ {{ shownLust(unit) }} / {{ effectiveLustMax(unit) }}</span>
+            <span class="stage-tags">
+              <span v-if="downText(unit)" class="tag bad">{{ downText(unit) }}</span>
+              <span v-for="status in unit.statuses.slice(0, MAX_TAGS)" :key="status.id" class="tag" :class="statusDef(status.id).kind">{{ statusDef(status.id).name }}<template v-if="status.turns < 99"> {{ status.turns }}</template></span>
+              <span v-if="unit.statuses.length > MAX_TAGS" class="tag">+{{ unit.statuses.length - MAX_TAGS }}</span>
+            </span>
+          </button>
+        </CombatFormation>
+      </div>
+
+      <aside v-if="stageLog" class="stage-popup stage-report" :class="{ 'after-combat': showResult }" aria-label="戰鬥紀錄">
+        <header><h3>戰鬥紀錄</h3><button type="button" class="small" @click="openStageLog">關閉</button></header>
+        <div ref="log" class="log small">
+          <div v-for="g in rounds" :key="g.key" class="round-group">
+            <h4 v-if="g.round" class="round-head">第 {{ g.round }} 回合</h4>
+            <div v-for="(line, i) in g.lines" :key="i" class="line" :title="[line.roll, line.detail].filter(Boolean).join('\n') || undefined">
+              {{ line.text }}
+              <div v-for="(target, k) in line.targets ?? []" :key="k" class="sub" :title="target.detail">{{ target.text }}</div>
+            </div>
+          </div>
+          <div v-if="played === 0" class="muted">戰鬥開始。</div>
+        </div>
+      </aside>
+      <aside v-if="inspected" class="stage-popup stage-inspection" :aria-label="`${inspected.name}的狀態`">
+        <header><h3>{{ inspected.name }}的狀態</h3><button type="button" class="small" @click="closeInspection">關閉</button></header>
+        <CombatantDetails v-bind="detailProps(inspected)" />
+      </aside>
+
+      <div v-if="cutIn" class="stage-cutin" :class="{ still: settings.effectsLevel() === 'lite' }" aria-hidden="true">
+        <CombatPortrait :fighter="cutIn.fighter" :illustration="cutIn.art.source === 'illustration' ? cutIn.art.url : undefined" full />
+      </div>
+      <div v-if="showResult" class="stage-outcome">
+        <section class="stage-outcome-card" aria-label="戰鬥結果">
+          <h3>{{ resultText[combat.status] }}</h3>
+          <button ref="stageContinue" type="button" class="primary" @click="finish">繼續冒險</button>
+        </section>
+      </div>
+    </div>
+
+    <div class="stage-feedback" :class="{ selecting: pending }">
+      <span role="status">{{ stageFeedback }}</span>
+      <button v-if="pending" type="button" class="small" @click="pending = null">取消選擇</button>
+    </div>
+
+    <footer class="stage-dock">
+      <div v-if="stageActor" class="stage-actor">
+        <CombatPortrait :fighter="stageActor" class="stage-avatar" />
+        <div class="stage-actor-name"><small class="muted">目前行動</small><strong>{{ stageActor.name }}</strong></div>
+        <span class="stage-ap" title="剩餘行動點 / 上限"><b>{{ stageActor.ap }}</b> / {{ stageActor.apMax }} <small>AP</small></span>
+        <div class="stage-summary">
+          <button type="button" class="ghost small stage-summary-trigger" :aria-label="`查看${stageActor.name}的狀態`">
+            <span class="muted">狀態</span>
+            <span v-for="status in stageActor.statuses.slice(0, MAX_TAGS)" :key="status.id" class="tag" :class="statusDef(status.id).kind">{{ statusDef(status.id).name }}<template v-if="status.turns < 99"> {{ status.turns }}</template></span>
+            <span v-if="stageActor.statuses.length > MAX_TAGS" class="tag">+{{ stageActor.statuses.length - MAX_TAGS }}</span>
+            <span v-if="!stageActor.statuses.length" class="muted">無</span>
+          </button>
+          <div class="stage-popup stage-actor-details"><CombatantDetails v-bind="detailProps(stageActor)" /></div>
+        </div>
+      </div>
+      <fieldset v-if="actor" class="stage-commands" :disabled="!advancedCanAct">
+        <div class="stage-command-bar">
+          <nav class="stage-tabs" aria-label="戰鬥指令">
+            <button
+              v-for="tab in stageTabs" :key="tab.id" type="button" class="ghost" :aria-pressed="stageTab === tab.id"
+              @click="selectStageTab(tab.id)"
+            >{{ tab.label }}</button>
+          </nav>
+          <select v-model="abCat" class="stage-category" aria-label="依效果篩選能力" title="依效果篩選能力">
+            <option value="">全部類型</option>
+            <option v-for="category in ABILITY_CATEGORIES" :key="category.id" :value="category.id">{{ category.name }}</option>
+          </select>
+        </div>
+        <div v-if="stageTab === 'basic'" class="row stage-action-list">
+          <button type="button" class="ability" :disabled="actor.ap < costs.weapon_attack || !!actor.weaponBlock" :title="actor.weaponBlock || actor.weapon.name" @click="aim({ kind: 'attack' })"><span class="an"><GameIcon name="sword" :size="16" />普攻</span><span class="small muted">{{ costs.weapon_attack }} AP・{{ damageTypeName(actor.weapon.type) }}</span></button>
+          <button type="button" class="ability" :disabled="actor.ap < costs.defend" @click="send({ type: 'defend' })"><span class="an"><GameIcon name="shield" :size="16" />防禦</span><span class="small muted">{{ costs.defend }} AP</span></button>
+          <button v-if="bound.length" type="button" class="ability" :disabled="actor.ap < struggleAp" :title="struggleTitle" @click="struggle"><span class="an">{{ bound.some((t) => t.id === actor!.id) ? '掙脫' : '撕開' }}</span><span class="small muted">{{ struggleAp }} AP</span></button>
+          <button type="button" class="ability" :disabled="actor.ap < costs.flee" @click="send({ type: 'flee' })"><span class="an">撤退</span><span class="small muted">{{ costs.flee }} AP</span></button>
+          <span class="surrender" role="group" aria-label="自願戰敗">
+            <button type="button" class="mode" :class="{ on: willing }" :aria-pressed="willing" title="切換戰敗敘事的方式" @click="toggleWilling">{{ willing ? '主動' : '不幸' }}</button>
+            <button
+              type="button" class="danger go" :class="{ holding }" :style="{ '--hold': `${HOLD_MS}ms` }" title="長按一秒以戰敗結束戰鬥"
+              @pointerdown="holdStart" @pointerup="holdCancel" @pointerleave="holdCancel" @pointercancel="holdCancel" @contextmenu.prevent
+              @keydown.enter.prevent="holdStart()" @keydown.space.prevent="holdStart()" @keyup="holdCancel" @blur="holdCancel"
+            ><span class="fill" />戰敗</button>
+          </span>
+        </div>
+        <div v-else-if="stageTab === 'item'" class="stage-action-list">
+          <p v-if="!items.length" class="small muted stage-empty">行囊裡沒有戰鬥道具。</p>
+          <div v-for="g in itemGroups" :key="g.id" class="item-group">
+            <span v-if="itemGroups.length > 1" class="small muted ig-name">{{ g.name }}</span>
+            <div class="row">
+              <button
+                v-for="item in g.items" :key="item.name" type="button" class="ability"
+                :disabled="actor.ap < costs.item || !itemTargets(combat, item.name).length"
+                :title="[item.def.desc, itemEffect(item.name)].filter(Boolean).join('\n')" @click="chooseItem(item.name)"
+              ><span class="an">{{ item.name }} ×{{ item.qty }}</span><span class="small muted">{{ costs.item }} AP・{{ itemEffect(item.name) }}</span></button>
+            </div>
+          </div>
+        </div>
+        <div v-else class="stage-action-list">
+          <div v-if="stageTab === 'spell' && spellSlots.length" class="row upcast" role="group" aria-label="法術環">
+            <span class="small muted">施放環數</span>
+            <button type="button" class="small" :class="{ on: upcastPick === null }" :aria-pressed="upcastPick === null" @click="selectStageCircle(null)">自動</button>
+            <button
+              v-for="slot in spellSlots" :key="slot.circle" type="button" class="small"
+              :class="{ on: upcastPick === slot.circle }" :aria-pressed="upcastPick === slot.circle" :disabled="slot.left <= 0"
+              @click="selectStageCircle(upcastPick === slot.circle ? null : slot.circle)"
+            >{{ slot.circle }} 環 <span class="muted">{{ slot.left }}/{{ slot.max }}</span></button>
+          </div>
+          <p v-if="!stageAbilities.length" class="small muted stage-empty">
+            {{ abCat ? '這個頁籤沒有符合篩選條件的能力。' : '這個頁籤沒有可顯示的能力。' }}
+          </p>
+          <div v-else class="row">
+            <button
+              v-for="a in stageAbilities" :key="a.id" type="button" class="ability"
+              :class="{ veiled: hiddenIds.has(a.id) }" :disabled="reason(a) !== null"
+              :aria-pressed="pending?.kind === 'ability' && pending.ability.id === a.id"
+              :title="abilityTitle(a)" @click="choose(a)"
+            >
+              <span class="an"><ContentIcon kind="ability" :def="a" :size="16" />{{ a.name }}</span>
+              <span class="small muted">{{ costText(a) }}</span>
+              <span v-if="upcastNote(a)" class="small stage-upcast-note">{{ upcastNote(a) }}</span>
+            </button>
+          </div>
+        </div>
+        <button v-if="hiddenCount && stageTab !== 'basic' && stageTab !== 'item'" type="button" class="small ghost show-hidden stage-hidden-abilities" :aria-pressed="showHidden" @click="showHidden = !showHidden">{{ showHidden ? '收起隱藏的' : `顯示隱藏的 ${hiddenCount} 個` }}</button>
+      </fieldset>
+      <button v-if="combat.status === 'ongoing'" type="button" class="primary stage-end" :disabled="!advancedCanAct || !!pending" @click="send({ type: 'end_turn' })">結束回合</button>
+    </footer>
+  </section>
+
+  <template v-else>
   <!-- 手機版：戰鬥中沒有底部分頁列，上方一條「戰鬥・場景｜回合｜⋯」 -->
   <header v-if="isMobile" class="m-top">
     <span class="scene"><GameIcon name="sword" :size="16" />戰鬥<template v-if="combat.scene">・{{ combat.scene }}</template></span>
@@ -972,6 +1365,7 @@ const showResult = computed(() => combat.value.status !== 'ongoing' && played.va
       </div>
     </BottomSheet>
   </template>
+  </template>
 </template>
 
 <style scoped>
@@ -1167,3 +1561,5 @@ const showResult = computed(() => combat.value.status !== 'ongoing' && played.va
 .m-menu-list { display: grid; gap: 6px; }
 .m-menu-list button { display: flex; align-items: center; gap: 8px; min-height: 46px; justify-content: flex-start; }
 </style>
+
+<style scoped src="./combat/advancedCombat.css"></style>
