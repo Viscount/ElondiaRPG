@@ -1,5 +1,5 @@
 {
-  "$comment": "裝備的基本類型（gear.json 的底材以這裡的武器與上身防具為基礎；材料與附魔另外加成）。武器：dice 傷害骰、type 傷害屬性、attr 命中與傷害使用的屬性、scale 依等級提升傷害骰（武僧）。防具：evade 迴避修正、dr 物理減傷、resist / offense 傷害倍率加減（見 damage_types.json）。",
+  "$comment": "裝備的基本類型（gear.json 的底材以這裡的武器與上身防具為基礎；材料與附魔另外加成）。武器：dice 傷害骰、type 傷害屬性、attr 命中與傷害使用的屬性、scale 依等級提升傷害骰（武僧）、ranged 用遠程攻擊演出。防具：evade 迴避修正、dr 物理減傷、resist / offense 傷害倍率加減（見 damage_types.json）。",
   "version": 1,
   "weapons": {
     "unarmed": { "name": "徒手", "dice": "1d4", "type": "bludgeoning", "attr": "str", "natural": true },
@@ -12,18 +12,18 @@
     "shortsword": { "name": "短劍", "dice": "1d6", "type": "piercing", "attr": "dex", "threat": -0.05 },
     "scimitar": { "name": "彎刀", "dice": "1d6", "type": "slashing", "attr": "dex" },
     "dagger": { "name": "匕首", "dice": "1d4", "type": "piercing", "attr": "dex", "threat": -0.1 },
-    "longbow": { "name": "長弓", "dice": "1d8", "type": "piercing", "attr": "dex", "threat": -0.15 },
+    "longbow": { "name": "長弓", "dice": "1d8", "type": "piercing", "attr": "dex", "threat": -0.15, "ranged": true },
     "monk_fists": { "name": "武僧拳腳", "dice": "1d6", "type": "bludgeoning", "attr": "dex", "scale": { "5": "1d8", "11": "1d10", "17": "1d12" }, "natural": true },
     "greatsword": { "name": "雙手劍", "dice": "2d6", "type": "slashing", "attr": "str", "threat": 0.1 },
     "halberd": { "name": "長戟", "dice": "1d10", "type": "slashing", "attr": "str", "threat": 0.05 },
     "podao": { "name": "朴刀", "dice": "1d10", "type": "slashing", "attr": "str", "threat": 0.05 },
-    "horn_bow": { "name": "角弓", "dice": "1d8", "type": "piercing", "attr": "dex", "threat": -0.1 },
+    "horn_bow": { "name": "角弓", "dice": "1d8", "type": "piercing", "attr": "dex", "threat": -0.1, "ranged": true },
     "spear": { "name": "長槍", "dice": "1d8", "type": "piercing", "attr": "str" },
-    "crossbow": { "name": "弩", "dice": "1d10", "type": "piercing", "attr": "dex", "threat": -0.15 },
+    "crossbow": { "name": "弩", "dice": "1d10", "type": "piercing", "attr": "dex", "threat": -0.15, "ranged": true },
     "whip": { "name": "長鞭", "dice": "1d6", "type": "slashing", "attr": "dex", "threat": -0.05 },
     "rift_blade": { "name": "錯時刃", "dice": "1d8", "type": "force", "attr": "dex", "threat": -0.05 },
     "banner_spear": { "name": "戰旗長槍", "dice": "1d10", "type": "piercing", "attr": "str", "threat": 0.15 },
-    "glance_bow": { "name": "殘光長弓", "dice": "1d10", "type": "radiant", "attr": "dex", "threat": -0.1 },
+    "glance_bow": { "name": "殘光長弓", "dice": "1d10", "type": "radiant", "attr": "dex", "threat": -0.1, "ranged": true },
     "vine_whip": { "name": "禁果藤鞭", "dice": "1d6", "type": "slashing", "attr": "dex" }
   },
   "armors": {

@@ -6,7 +6,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { applyContent, emptyMods } from '@/engine/mods'
 import { useContent, VANILLA, VANILLA_NAME } from '@/stores/content'
 import { useGame } from '@/stores/game'
-import { portraitKey, usePortraits } from '@/stores/portraits'
+import { idbGet, idbPut, MAX_VERSIONS, portraitKey, usePortraits, type PortraitRecord } from '@/stores/portraits'
 import { currentStore, preloadCurrent } from '@/stores/saves'
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0, 1, 2, 3, 250, 251])
@@ -206,5 +206,206 @@ describe('exported saves carry custom content and portraits', () => {
     await g.deleteSlot(g.slots[0]!.id)
     expect(await portraits.countFor(seed)).toBe(0)
     expect(g.notice).toContain('清掉 1 張')
+  })
+
+  it('round-trips collected portraits and bindings without duplicating the main portrait or exporting drafts', async () => {
+    const game = useGame()
+    game.start('艾倫', 'human', 'fighter')
+    const { seed } = game.state!
+    const key = portraitKey(game.state!, 'pc')
+    const portraits = usePortraits()
+    await portraits.upload(key, image())
+    await portraits.upload(key, image())
+    const main = await portraits.collectPortrait(key)
+    const attack = await portraits.addLibraryPortrait(key, { blob: image(), time: 123 })
+    await portraits.renamePortrait(key, attack, '晨曦斬')
+    await portraits.setPortraitPurpose(key, 'melee', attack)
+    await portraits.setPortraitSkills(key, attack, ['righteous_strike', 'divine_smite'])
+    const scene = `${seed}:@scene:report-1`
+    await idbPut(scene, { blob: image(), time: 456 })
+
+    const plain = JSON.parse((await game.exportFile())!.text)
+    expect(plain.portraits).toBeUndefined()
+    expect(plain.portraitLibrary).toBeUndefined()
+    const text = (await game.exportFile(undefined, { portraits: true }))!.text
+    const attached = JSON.parse(text)
+    expect(Object.keys(attached.portraits).sort()).toEqual(['@scene:report-1', 'pc'])
+    expect(attached.portraitLibrary.pc).toEqual({
+      images: { [main]: null, [attack]: expect.objectContaining({ data: expect.stringMatching(/^data:image\/png;base64,/) }) },
+      purposes: { melee: attack },
+      skills: { righteous_strike: attack, divine_smite: attack },
+      names: { [attack]: '晨曦斬' },
+    })
+    expect(game.previewImport(text).portraits).toBe(3)
+    expect(await portraits.countFor(seed)).toBe(3)
+
+    await portraits.pruneExcept(new Set())
+    await game.importFile(text, '無圖.json', { portraits: false })
+    expect(await portraits.countFor(seed)).toBe(0)
+    await game.importFile(text, '附圖.json', { portraits: true })
+    expect(await portraits.countFor(seed)).toBe(3)
+    const restored = await portraits.loadLibrary(key)
+    expect(restored).toMatchObject({
+      mainId: main,
+      bindings: { purposes: { melee: attack }, skills: { righteous_strike: attack, divine_smite: attack } },
+      names: { [attack]: '晨曦斬' },
+    })
+    expect(restored.images).toHaveLength(2)
+    expect(new Uint8Array(await (await portraits.libraryPortraitBlob(key, attack))!.arrayBuffer())).toEqual(PNG)
+    expect(await idbGet<PortraitRecord>(scene)).toMatchObject({ time: 456 })
+    const slot = game.slots.find((entry) => entry.name === '附圖')!
+    const saved = await (await import('@/stores/saves')).slotStore().get(slot.id)
+    expect(saved?.portraitLibrary).toBeUndefined()
+    expect(JSON.parse((await game.exportFile(slot.id, { portraits: true }))!.text).portraitLibrary).toEqual(attached.portraitLibrary)
+  })
+
+  it('round-trips a renamed built-in portrait without exporting the built-in image', async () => {
+    const game = useGame()
+    game.start('艾倫', 'human', 'fighter')
+    const key = portraitKey(game.state!, 'npc_ael')
+    const portraits = usePortraits()
+    await portraits.renamePortrait(key, 'builtin', '旅途中的艾爾')
+    const text = (await game.exportFile(undefined, { portraits: true }))!.text
+    expect(JSON.parse(text).portraitLibrary.npc_ael).toMatchObject({ images: {}, names: { builtin: '旅途中的艾爾' } })
+    expect(game.previewImport(text)).toMatchObject({ portraits: 0, hasPortraitLibrary: true })
+
+    await portraits.pruneExcept(new Set())
+    await game.importFile(text, '內建形象名稱.json', { portraits: true })
+    expect(await portraits.loadLibrary(key)).toMatchObject({ images: [], names: { builtin: '旅途中的艾爾' } })
+  })
+
+  it('round-trips uses assigned to a built-in portrait without exporting any images', async () => {
+    const game = useGame()
+    game.start('艾倫', 'human', 'fighter')
+    const { seed } = game.state!
+    const key = `${seed}:npc_ael`
+    const portraits = usePortraits()
+    await expect(portraits.setPortraitPurpose(`${seed}:pc`, 'injured', 'builtin')).rejects.toThrow('沒有內建立繪')
+    await portraits.setPortraitPurpose(key, 'injured', 'builtin')
+    await portraits.setPortraitPurpose(key, 'casting', 'builtin')
+    const text = (await game.exportFile(undefined, { portraits: true }))!.text
+    expect(JSON.parse(text).portraitLibrary.npc_ael).toEqual({ images: {}, purposes: { injured: 'builtin', casting: 'builtin' }, skills: {} })
+    expect(game.previewImport(text)).toMatchObject({ portraits: 0, hasPortraitLibrary: true })
+
+    await portraits.pruneExcept(new Set())
+    await game.importFile(text, '內建立繪用途.json', { portraits: true })
+    expect((await portraits.loadLibrary(key)).bindings.purposes).toEqual({ injured: 'builtin', casting: 'builtin' })
+  })
+
+  it('round-trips skill bindings to a built-in portrait without exporting any images', async () => {
+    const game = useGame()
+    game.start('艾倫', 'human', 'fighter')
+    const { seed } = game.state!
+    const key = `${seed}:npc_ael`
+    const portraits = usePortraits()
+    await expect(portraits.setPortraitSkills(`${seed}:pc`, 'builtin', ['divine_smite'])).rejects.toThrow('沒有內建立繪')
+    await portraits.setPortraitSkills(key, 'builtin', ['righteous_strike', 'divine_smite'])
+    const text = (await game.exportFile(undefined, { portraits: true }))!.text
+    const skills = { righteous_strike: 'builtin', divine_smite: 'builtin' }
+    expect(JSON.parse(text).portraitLibrary.npc_ael).toEqual({ images: {}, purposes: {}, skills })
+    expect(game.previewImport(text)).toMatchObject({ portraits: 0, hasPortraitLibrary: true })
+
+    await portraits.pruneExcept(new Set())
+    await game.importFile(text, '內建立繪技能.json', { portraits: true })
+    expect((await portraits.loadLibrary(key)).bindings.skills).toEqual(skills)
+    await portraits.setPortraitSkills(key, 'builtin', [])
+    expect((await portraits.loadLibrary(key)).bindings.skills).toEqual({})
+  })
+
+  it('ignores imported library images using the reserved built-in ID', async () => {
+    const portraits = usePortraits()
+    const seed = 113
+    const key = `${seed}:npc_ael`
+    const imageFile = { data: `data:image/png;base64,${btoa(String.fromCharCode(...PNG))}`, time: 1 }
+    expect(await portraits.importFor(seed, {
+      portraitLibrary: { npc_ael: { images: { builtin: imageFile, custom: imageFile }, purposes: {}, skills: {} } },
+    })).toBe(1)
+    expect((await portraits.loadLibrary(key)).images.map(({ portraitId }) => portraitId)).toEqual(['custom'])
+  })
+
+  it('offers to restore a file containing collected portraits without a custom main portrait', async () => {
+    const game = useGame()
+    game.start('艾倫', 'human', 'fighter')
+    const key = portraitKey(game.state!, 'pc')
+    const portraits = usePortraits()
+    const casting = await portraits.addLibraryPortrait(key, { blob: image(), time: 1 })
+    await portraits.setPortraitPurpose(key, 'casting', casting)
+    const text = (await game.exportFile(undefined, { portraits: true }))!.text
+    expect(JSON.parse(text).portraits).toBeUndefined()
+    expect(game.previewImport(text).portraits).toBe(1)
+    await portraits.pruneExcept(new Set())
+    await game.importFile(text, '立繪庫.json', { portraits: true })
+    expect((await portraits.loadLibrary(key)).bindings.purposes.casting).toBe(casting)
+  })
+})
+
+describe('character portrait library', () => {
+  it('loads a legacy main portrait and preserves collected versions when generation history rolls over', async () => {
+    const portraits = usePortraits()
+    const key = '111:pc'
+    await idbPut(key, { blob: image(), time: 0 })
+    const { mainId } = await portraits.loadLibrary(key)
+    expect(mainId).toBe('legacy-0')
+    const version = (await portraits.loadVersions(key))[0]!
+    expect(await portraits.collectPortrait(key, version.vkey)).toBe(mainId)
+    expect(await portraits.collectPortrait(key)).toBe(mainId)
+    await Promise.all([
+      portraits.setPortraitPurpose(key, 'injured', mainId!),
+      portraits.setPortraitPurpose(key, 'ranged', mainId!),
+      portraits.setPortraitSkills(key, mainId!, ['aimed_shot', 'righteous_strike']),
+    ])
+    const shared = await portraits.exportFor(111)
+    await portraits.importFor(112, shared)
+    expect((await portraits.loadLibrary('112:pc')).mainId).toBe(mainId)
+    expect((await portraits.loadLibrary('112:pc')).bindings.purposes.injured).toBe(mainId)
+
+    for (let i = 0; i <= MAX_VERSIONS; i++) await portraits.upload(key, image())
+    expect((await portraits.loadVersions(key)).some((entry) => entry.vkey === version.vkey)).toBe(false)
+    const library = await portraits.loadLibrary(key)
+    expect(library.mainId).not.toBe(mainId)
+    expect(library.images).toHaveLength(2)
+    expect(library.bindings).toEqual({
+      purposes: { injured: mainId, ranged: mainId },
+      skills: { aimed_shot: mainId, righteous_strike: mainId },
+    })
+    expect(await portraits.countFor(111)).toBe(2)
+    expect(await portraits.pruneExcept(new Set([111]))).toBe(1)
+    expect(await portraits.countFor(111)).toBe(2)
+    expect(await portraits.countFor(112)).toBe(0)
+    expect((await portraits.loadLibrary('112:pc')).bindings.skills).toEqual({})
+  })
+
+  it('keeps one active image per purpose and skill and clears references on removal', async () => {
+    const portraits = usePortraits()
+    const key = '111:pc'
+    const first = await portraits.addLibraryPortrait(key, { blob: image(), time: 1 })
+    const second = await portraits.addLibraryPortrait(key, { blob: image(), time: 2 })
+    await portraits.setPortraitPurpose(key, 'main', first)
+    expect(await idbGet<PortraitRecord>(key)).toMatchObject({ portraitId: first })
+    await expect(portraits.removeLibraryPortrait(key, first)).rejects.toThrow('主要形象')
+    await portraits.setPortraitPurpose(key, 'casting', first)
+    await portraits.setPortraitPurpose(key, 'casting', second)
+    await portraits.setPortraitSkills(key, first, ['fireball', 'fire_bolt'])
+    await portraits.setPortraitSkills(key, second, ['fireball'])
+    expect((await portraits.loadLibrary(key)).bindings).toEqual({
+      purposes: { casting: second },
+      skills: { fireball: second, fire_bolt: first },
+    })
+    await expect(portraits.setPortraitPurpose(key, 'casting', 'missing')).rejects.toThrow('找不到這張立繪')
+    await portraits.removeLibraryPortrait(key, second)
+    expect((await portraits.loadLibrary(key)).bindings).toEqual({ purposes: {}, skills: { fire_bolt: first } })
+  })
+
+  it('leaves the local library intact when an import contains an invalid image', async () => {
+    const portraits = usePortraits()
+    const key = '111:pc'
+    const id = await portraits.addLibraryPortrait(key, { blob: image(), time: 1 })
+    await portraits.setPortraitSkills(key, id, ['fireball'])
+    const before = await portraits.loadLibrary(key)
+    await expect(portraits.importFor(111, {
+      portraits: { pc: { data: 'data:image/png;base64,AAA=', time: 2 } },
+      portraitLibrary: { pc: { images: { invalid: { data: 'broken', time: 3 } }, purposes: {}, skills: {} } },
+    })).rejects.toThrow('資料壞掉了')
+    expect(await portraits.loadLibrary(key)).toEqual(before)
   })
 })

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { imageServiceInfo } from '@/narrator/imageInfo'
 import { canvasBlob } from '@/narrator/imageUtils'
 import { useGame } from '@/stores/game'
@@ -12,8 +12,8 @@ import GameIcon from './ui/GameIcon.vue'
 // - 提示詞：改預處理前的描述（重新預處理）或直接改送出的提示詞重送；負面提示詞、種子
 // - 以圖生圖：選底圖（某一版或上傳）、重繪強度、整張重繪或塗遮罩局部重繪
 // 生成的圖都是新的一版，不會換掉目前的形象圖；按「設為形象圖」才換。見 docs/PORTRAITS.md 第 6 節
-const props = defineProps<{ id: string; name: string }>()
-const emit = defineEmits<{ close: [] }>()
+const props = defineProps<{ id: string; name: string; collectable?: boolean; source?: { blob: Blob; prompt?: string } }>()
+const emit = defineEmits<{ close: []; collected: [portraitId: string] }>()
 const game = useGame()
 const image = useImageSettings()
 const portraits = usePortraits()
@@ -29,7 +29,7 @@ const versions = computed(() => portraits.versions[key.value] ?? [])
 const currentTime = computed(() => portraits.records[key.value]?.time)
 const selected = ref('')
 const sel = computed<PortraitVersion | undefined>(() => versions.value.find((v) => v.vkey === selected.value))
-const tab = ref<'prompt' | 'img2img'>('prompt')
+const tab = ref<'prompt' | 'img2img'>(props.source ? 'img2img' : 'prompt')
 
 // ---- 提示詞 ----
 const semantic = ref('')
@@ -57,10 +57,12 @@ function safeDescribe(): string {
 onMounted(async () => {
   await portraits.load(key.value)
   const list = await portraits.loadVersions(key.value).catch(() => [])
-  selected.value = list.find((v) => v.time === currentTime.value)?.vkey ?? list.at(-1)?.vkey ?? ''
+  const initial = list.find((v) => v.time === currentTime.value)?.vkey ?? list.at(-1)?.vkey ?? ''
   remember.value = !!portraits.descs[key.value]
+  if (!props.source) selected.value = initial
   fillFrom(sel.value)
-  baseVkey.value = selected.value
+  baseVkey.value = initial
+  if (props.source) prompt.value = props.source.prompt ?? semantic.value
 })
 watch(selected, () => {
   if (!busy.value) fillFrom(sel.value)
@@ -113,9 +115,10 @@ function resetDescription() {
 
 // ---- 以圖生圖 ----
 const baseVkey = ref('')
-const baseFile = ref<File | null>(null)
-const baseFileUrl = ref('')
-const baseKind = ref<'version' | 'file'>('version')
+const baseFile = ref<Blob | null>(props.source?.blob ?? null)
+const baseFileUrl = ref(props.source ? URL.createObjectURL(props.source.blob) : '')
+const baseFileLabel = ref(props.source ? '立繪庫的圖片' : '上傳的圖片')
+const baseKind = ref<'version' | 'file'>(props.source ? 'file' : 'version')
 const maskMode = ref(false)
 const strength = ref(0.55)
 const fileInput = ref<HTMLInputElement | null>(null)
@@ -127,8 +130,10 @@ function onFile(e: Event) {
   if (baseFileUrl.value) URL.revokeObjectURL(baseFileUrl.value)
   baseFile.value = f
   baseFileUrl.value = URL.createObjectURL(f)
+  baseFileLabel.value = '上傳的圖片'
   baseKind.value = 'file'
 }
+onBeforeUnmount(() => { if (baseFileUrl.value) URL.revokeObjectURL(baseFileUrl.value) })
 const baseUrl = computed(() => (baseKind.value === 'file' ? baseFileUrl.value : portraits.versionUrls[baseVkey.value] ?? ''))
 /** 左邊大圖：以圖生圖分頁顯示底圖，其他時候顯示選的那一版 */
 const shownUrl = computed(() => (tab.value === 'img2img' ? baseUrl.value : portraits.versionUrls[selected.value] ?? ''))
@@ -214,6 +219,18 @@ function pick(vkey: string) {
 async function makeCurrent() {
   if (sel.value) await portraits.useVersion(key.value, sel.value.vkey)
 }
+const collecting = ref(false)
+async function collectSelected() {
+  if (!sel.value || collecting.value) return
+  collecting.value = true
+  try {
+    emit('collected', await portraits.collectPortrait(key.value, sel.value.vkey))
+  } catch (e) {
+    game.error = e instanceof Error ? e.message : String(e)
+  } finally {
+    collecting.value = false
+  }
+}
 async function removeSelected() {
   if (!sel.value || !confirm('刪除這一版？')) return
   try {
@@ -266,7 +283,8 @@ const support = computed(() => ({
           v{{ versions.indexOf(sel) + 1 }}・{{ FROM[sel.from ?? 'generate'] }}{{ sel.note ? `（${sel.note}）` : '' }}・{{ sel.service ?? '' }}{{ sel.seed !== undefined ? `・種子 ${sel.seed}` : '' }}<br />{{ when(sel.time) }}
         </p>
         <div class="row">
-          <button class="small primary" :disabled="!sel || sel.time === currentTime" @click="makeCurrent">★ 設為形象圖</button>
+          <button v-if="collectable" class="small primary" :disabled="busy || !sel || collecting" @click="collectSelected">收錄到立繪庫</button>
+          <button v-else class="small primary" :disabled="!sel || sel.time === currentTime" @click="makeCurrent">★ 設為形象圖</button>
           <a v-if="sel" class="small dl" :href="portraits.versionUrls[sel.vkey]" :download="`${name}-v${versions.indexOf(sel) + 1}.png`"><GameIcon name="download" :size="13" /> 下載</a>
           <button class="small danger" :disabled="!sel || sel.time === currentTime" @click="removeSelected">刪除這版</button>
         </div>
@@ -320,7 +338,8 @@ const support = computed(() => ({
               <button class="small primary" :disabled="busy || !prompt.trim() || !image.ready()" @click="fromPrompt">直接用這段生圖 ▶</button>
             </div>
           </section>
-          <p class="note small muted">生成的圖都是新的一版，不會換掉目前的形象圖；按「★ 設為形象圖」才換。每個角色保留最近 8 版（形象圖那版不會被擠掉）。</p>
+          <p v-if="collectable" class="note small muted">生成的圖會進入生成歷史。收錄到立繪庫後，就能指派用途或綁定技能。</p>
+          <p v-else class="note small muted">生成的圖都是新的一版，不會換掉目前的形象圖；按「★ 設為形象圖」才換。每個角色保留最近 8 版（形象圖那版不會被擠掉）。</p>
         </template>
 
         <template v-else>
@@ -332,7 +351,7 @@ const support = computed(() => ({
                   <option v-for="(v, i) in versions" :key="v.vkey" :value="v.vkey">v{{ i + 1 }}{{ v.time === currentTime ? '（★ 形象圖）' : '' }}</option>
                 </select>
               </label>
-              <label><input v-model="baseKind" type="radio" value="file" :disabled="!baseFile" /> 上傳的圖片</label>
+              <label><input v-model="baseKind" type="radio" value="file" :disabled="!baseFile" /> {{ baseFileLabel }}</label>
               <button class="small" @click="fileInput?.click()"><GameIcon name="upload" :size="13" /> 選檔案…</button>
               <input ref="fileInput" type="file" accept="image/*" hidden @change="onFile" />
             </div>

@@ -8,18 +8,16 @@ import { locationById } from '@/engine/data'
 import type { ContentMods } from '@/engine/mods'
 import { assertSchema } from '@/engine/state'
 import type { GameState } from '@/engine/types'
-import type { PortraitFile } from './portraits'
+import type { PortraitArchive } from './portraitLibrary'
 
 export type SlotKind = 'manual' | 'quick' | 'auto'
 
-export interface SaveData {
+export interface SaveData extends PortraitArchive {
   state: GameState
   narrations?: Record<string, unknown>
   usage?: Record<string, unknown>
   /** 存檔當時這個瀏覽器的自訂內容（「🌍 世界」）；匯入時可以合併 */
   content?: ContentMods
-  /** 匯出時選擇附上的形象圖：角色 id → 圖片 */
-  portraits?: Record<string, PortraitFile>
 }
 
 /** 存檔列表顯示用的摘要（不含整份存檔，列表載入比較快） */
@@ -78,6 +76,7 @@ export function parseSaveFile(text: string): SaveData {
     state: data.state, narrations: data.narrations ?? {}, usage: data.usage ?? {},
     ...(data.content && typeof data.content === 'object' ? { content: data.content } : {}),
     ...(data.portraits && typeof data.portraits === 'object' ? { portraits: data.portraits } : {}),
+    ...(data.portraitLibrary && typeof data.portraitLibrary === 'object' && !Array.isArray(data.portraitLibrary) ? { portraitLibrary: data.portraitLibrary } : {}),
   }
 }
 

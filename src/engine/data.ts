@@ -1179,7 +1179,7 @@ export function classAbilities(classId: string): AbilityDef[] {
 
 // ---- 裝備 ----
 
-export interface WeaponDef { name: string; dice: string; type: string; attr: AttrId; scale?: Record<string, string>; threat?: number; natural?: boolean }
+export interface WeaponDef { name: string; dice: string; type: string; attr: AttrId; scale?: Record<string, string>; threat?: number; natural?: boolean; ranged?: boolean }
 export interface ArmorDef { name: string; evade: number; dr: number; resist?: AffinityMap; offense?: AffinityMap; threat?: number }
 export const equipment = equipmentJson as unknown as {
   weapons: Record<string, WeaponDef>

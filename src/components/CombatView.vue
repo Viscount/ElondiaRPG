@@ -6,7 +6,7 @@ import {
   type Combatant,
 } from '@/engine/combat'
 import { luckyThreshold } from '@/engine/character'
-import { abilityDef, combatRules, damageTypeName, lewdRules, describeStatus, locationById, monsterTraits, statusDef, type AbilityDef } from '@/engine/data'
+import { abilities, abilityDef, combatRules, damageTypeName, lewdRules, describeStatus, locationById, monsterTraits, statusDef, type AbilityDef } from '@/engine/data'
 import { upcastText } from '@/engine/upcast'
 import { describeCombatLine } from '@/narrator/describe'
 import { banner, climaxBreath, fxFull, fxOn, type BannerKind, flash, floatText, lustHit, screenFlash, screenShake, shake, shatter } from '@/fx/fx'
@@ -28,7 +28,8 @@ import { vMarquee } from './marquee'
 import CombatFormation from './combat/CombatFormation.vue'
 import CombatPortrait from './combat/CombatPortrait.vue'
 import CombatantDetails from './combat/CombatantDetails.vue'
-import { cutInForAbility, type CombatCutIn } from './combat/presentation'
+import type { CombatCutIn } from './combat/presentation'
+import { useCombatPortraits } from './combat/useCombatPortraits'
 import { backgroundFor } from './fx/backgrounds'
 
 const emit = defineEmits<{ finished: []; open: [what: 'party' | 'settings'] }>()
@@ -36,6 +37,7 @@ const game = useGame()
 const settings = useSettings()
 const combat = computed(() => game.state!.combat!)
 const advanced = computed(() => !isMobile.value && settings.advancedCombatPresentation)
+const { injuredPortrait, cutInForAction } = useCombatPortraits(advanced)
 // 仇恨值：敵人選目標的機率（不是絕對的）
 const shares = computed(() => threatShares(combat.value))
 const actor = computed(() => currentActor(combat.value))
@@ -182,11 +184,7 @@ function send(action: Parameters<typeof game.act>[0]) {
   }
   pending.value = null
   if (action.type === 'ability' && abilityDef(action.ability).type === 'spell') upcastPick.value = null
-  const resolved = game.act(action)
-  if (advanced.value && source && resolved && action.type === 'ability' && fxOn()) {
-    const art = cutInForAbility(action.ability, source.npcId ?? source.id)
-    if (art) startCutIn(source, abilityDef(action.ability).name, art)
-  }
+  game.act(action)
 }
 
 /** 法術按鈕的滑鼠提示：說明、升環、不能用的原因 */
@@ -299,25 +297,57 @@ const hpDelta = computed(() => unplayedHpDelta(combat.value.timeline.slice(playe
 /** 畫面上的 HP（還沒播到的傷害先不扣） */
 /** 高潮造成的傷害：等高潮的特效破裂之後才從 HP 條扣掉 */
 const heldHp = reactive<Record<string, number>>({})
-const cutIn = ref<{ fighter: Combatant; ability: string; art: CombatCutIn } | null>(null)
+const CUT_IN_ENTER_MS = 145
+const CUT_IN_HOLD_MS = 500
+const CUT_IN_EXIT_MS = 270
+const cutIn = ref<{ fighter: Combatant; ability: string; art: CombatCutIn; struck: boolean } | null>(null)
 let cutInTimer: ReturnType<typeof setTimeout> | undefined
+let pendingCutIn: symbol | undefined
 const stageActorId = ref<string>()
 const inspectedId = ref<string | null>(null)
 const feedbackPending = computed(() => !!cutIn.value || played.value < combat.value.timeline.length || Object.values(heldHp).some((n) => n > 0))
 const advancedCanAct = computed(() => actor.value?.side === 'party' && !feedbackPending.value)
 
 function startCutIn(fighter: Combatant, ability: string, art: CombatCutIn) {
-  cutIn.value = { fighter, ability, art }
+  const lite = settings.effectsLevel() === 'lite'
+  cutIn.value = { fighter, ability, art, struck: false }
   cutInTimer = setTimeout(() => {
-    cutInTimer = undefined
-    cutIn.value = null
-    pump()
-  }, settings.effectsLevel() === 'lite' ? 380 : 620)
+    if (!cutIn.value) return
+    cutIn.value.struck = true
+    step('impact')
+    cutInTimer = setTimeout(() => {
+      clearCutIn()
+      pump()
+    }, lite ? 230 : CUT_IN_EXIT_MS)
+  }, lite ? 320 : CUT_IN_ENTER_MS + CUT_IN_HOLD_MS)
+}
+
+function prepareCutIn(entry: TimelineEntry) {
+  const action = entry.combatAction
+  const fighter = action && combat.value.combatants.find((unit) => unit.id === entry.actor)
+  if (!action || !fighter) return false
+  const artwork = cutInForAction(fighter, action)
+  if (!artwork) return false
+  const ability = action.type === 'ability' && Object.hasOwn(abilities, action.abilityId) ? abilities[action.abilityId]?.name : undefined
+  const battle = combat.value
+  const token = Symbol()
+  pendingCutIn = token
+  const ready = (art?: CombatCutIn) => {
+    if (pendingCutIn !== token || game.state?.combat !== battle) return
+    clearCutIn()
+    if (art && advanced.value && fxOn()) startCutIn(fighter, ability ?? entry.action, art)
+    else step('motion')
+  }
+  // 尚未載入的圖片等一小段時間，避免讀圖過慢拖住這次行動的結算回饋。
+  cutInTimer = setTimeout(() => ready(), 700)
+  void artwork.then(ready, () => ready())
+  return true
 }
 
 function clearCutIn() {
   if (cutInTimer !== undefined) clearTimeout(cutInTimer)
   cutInTimer = undefined
+  pendingCutIn = undefined
   cutIn.value = null
 }
 const shownHp = (c: Combatant) => Math.max(0, Math.min(c.maxHp, c.hp + (hpDelta.value[c.id] ?? 0) + (heldHp[c.id] ?? 0)))
@@ -396,34 +426,44 @@ function clearPlayback() {
   for (const id of Object.keys(heldHp)) delete heldHp[id]
 }
 
-function step(prepared = false) {
+function step(phase: 'start' | 'motion' | 'impact' = 'start') {
   timer = null
   const list = combat.value.timeline
   if (played.value >= list.length) { played.value = list.length; drained(); return }
   if (!fxOn()) { played.value = list.length; drained(); return }
   const t = list[played.value]!
-  if (advanced.value && !prepared) {
-    if (cards.has(t.actor)) stageActorId.value = t.actor
-    const target = t.target ?? t.effects?.find((fx) => fx.type === 'damage' || fx.type === 'heal')?.target
-    if (target) revealFighter(target)
+  const leadIn = t.combatAction?.type === 'ability' ? t.combatAction.leadIn ?? 0 : 0
+  if (advanced.value && phase !== 'impact') {
+    if (phase === 'start') {
+      if (cards.has(t.actor)) stageActorId.value = t.actor
+      const action = list[played.value + leadIn] ?? t
+      const target = action.target ?? action.effects?.find((fx) => fx.type === 'damage' || fx.type === 'heal')?.target
+      if (target) revealFighter(target)
+      if (prepareCutIn(t)) return
+    }
     const art = cards.get(t.actor)?.querySelector<HTMLElement>('.stage-unit-art')
     if (fxFull() && art?.animate && t.effects?.some((fx) => fx.type === 'damage')) {
       const dx = sideOf(t.actor) === 'enemy' ? -20 : 20
       art.animate([{ transform: 'none' }, { transform: `translateX(${dx}px) scale(1.04)`, offset: .45 }, { transform: 'none' }], { duration: 300, easing: 'ease-in-out' })
-      timer = setTimeout(() => step(true), 130)
+      timer = setTimeout(() => step('impact'), 130)
       return
     }
   }
-  turnCues(t)
-  played.value++
-  play(t)
+  // 演出出手時同時播技能的準備紀錄與第一個目標，後續命中仍按時間軸播放。
+  const count = cutIn.value?.struck ? leadIn + 1 : 1
+  for (const entry of list.slice(played.value, played.value + count)) {
+    turnCues(entry)
+    played.value++
+    play(entry)
+  }
+  if (cutIn.value) return
   // 積了很多筆（例如敵人一口氣行動完）時加快
   const backlog = list.length - played.value
   if (advanced.value && !backlog) { drained(); return }
   timer = setTimeout(step, backlog > 6 ? 110 : 230)
 }
 function pump() {
-  if (!timer && !cutIn.value) step()
+  if (!timer && !cutIn.value && !pendingCutIn) step()
 }
 
 watch([advanced, () => settings.effectsLevel()], ([on, level], [wasAdvanced]) => {
@@ -808,7 +848,7 @@ const stageSelection = computed(() => {
 })
 const stageFeedback = computed(() => {
   if (pending.value) return `${stageSelection.value}・選擇目標（Esc 取消）`
-  if (cutIn.value) return `${cutIn.value.fighter.name}使用「${cutIn.value.ability}」。`
+  if (cutIn.value && !cutIn.value.struck) return `${cutIn.value.fighter.name}使用「${cutIn.value.ability}」。`
   return rounds.value.at(-1)?.lines.at(-1)?.text ?? '戰鬥開始。'
 })
 
@@ -878,8 +918,12 @@ onMounted(() => { if (advanced.value && actor.value) revealFighter(actor.value.i
     <div
       ref="field"
       class="stage-field"
-      :class="{ lost: showResult && combat.status === 'defeat' }"
-      :style="stageBackground ? { '--stage-backdrop': `url(${JSON.stringify(stageBackground)})`, '--stage-brightness': settings.backgroundBrightness / 100 } : undefined"
+      :class="{ lost: showResult && combat.status === 'defeat', 'cut-in-dim': cutIn && !cutIn.struck, 'cut-in-still': cutIn && settings.effectsLevel() === 'lite' }"
+      :style="{
+        '--cutin-enter-duration': `${CUT_IN_ENTER_MS}ms`,
+        '--cutin-exit-duration': `${CUT_IN_EXIT_MS}ms`,
+        ...(stageBackground ? { '--stage-backdrop': `url(${JSON.stringify(stageBackground)})`, '--stage-brightness': settings.backgroundBrightness / 100 } : {}),
+      }"
     >
       <div class="stage-initiative">
         <span class="small muted">行動順序</span>
@@ -900,7 +944,7 @@ onMounted(() => { if (advanced.value && actor.value) revealFighter(actor.value.i
             :aria-disabled="pending && !isTarget(unit) ? 'true' : undefined"
             @click="stageClick(unit)"
           >
-            <span class="stage-unit-art"><CombatPortrait :fighter="unit" /></span>
+            <span class="stage-unit-art"><CombatPortrait :fighter="unit" :illustration="injuredPortrait(unit, shownHp(unit))" /></span>
             <span class="stage-ring" aria-hidden="true" />
             <span class="stage-unit-name" :title="unit.name">
               <span class="stage-unit-label">{{ unit.name }}</span>
@@ -936,7 +980,7 @@ onMounted(() => { if (advanced.value && actor.value) revealFighter(actor.value.i
         <CombatantDetails v-bind="detailProps(inspected)" />
       </aside>
 
-      <div v-if="cutIn" class="stage-cutin" :class="{ still: settings.effectsLevel() === 'lite' }" aria-hidden="true">
+      <div v-if="cutIn" class="stage-cutin" :class="{ struck: cutIn.struck }" aria-hidden="true">
         <CombatPortrait :fighter="cutIn.fighter" :illustration="cutIn.art.source === 'illustration' ? cutIn.art.url : undefined" full />
       </div>
       <div v-if="showResult" class="stage-outcome">

@@ -31,6 +31,7 @@ import { characterBody } from '@/engine/look'
 import { BODIES, BODY_NAME, type Body } from '@/engine/traits'
 import ContentIcon from '../icons/ContentIcon.vue'
 import PortraitBox from '../PortraitBox.vue'
+import CharacterPortraits from './CharacterPortraits.vue'
 import Avatar from '../ui/Avatar.vue'
 import GameIcon from '../ui/GameIcon.vue'
 import AbilityCategoryChips from '../ui/AbilityCategoryChips.vue'
@@ -46,7 +47,7 @@ import { abilityMeta, affinityText, attrNote, CHAR_TABS, contractFor, groupedAbi
 import SwipeTabs from '../mobile/SwipeTabs.vue'
 import { isMobile } from '../mobile/mobile'
 
-// 角色詳情：分頁（屬性與戰鬥、特質、裝備、刺青、寄生物、角色設定、能力），頂部切換角色
+// 角色詳情：分頁與頂部角色切換
 const props = defineProps<{ open: boolean; member: string; tab: CharTab }>()
 const emit = defineEmits<{ close: []; 'update:member': [id: string]; 'update:tab': [tab: CharTab] }>()
 type CharTabDef = (typeof CHAR_TABS)[number]
@@ -372,7 +373,7 @@ function saveTags() {
 
         <!-- 角色設定 -->
         <section v-else-if="id === 'profile'" class="pane profile">
-          <PortraitBox :id="m.id" />
+          <PortraitBox :key="m.id" :id="m.id" class="profile-portrait" readonly />
           <div class="texts">
             <div v-if="ownSlave" class="contract small own">
               <span><GameIcon name="link" :size="14" /> {{ m.name }}是你的奴隸（{{ contractFor(m)!.def.name }}）：契約、調教與能對他做的事在「我的奴隸」。</span>
@@ -435,6 +436,12 @@ function saveTags() {
             </form>
           </div>
         </section>
+
+        <CharacterPortraits
+          v-else-if="id === 'portraits'"
+          :key="`${s.seed}:${m.id}`"
+          :member="m"
+        />
 
         <!-- 能力 -->
         <section v-else-if="id === 'abilities'" class="pane">
@@ -565,6 +572,7 @@ function saveTags() {
 .options { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 6px; margin-top: 8px; }
 .option { display: grid; text-align: left; gap: 2px; white-space: normal; }
 .profile { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 20px; align-items: start; }
+.profile-portrait { max-width: 100%; }
 .texts { display: grid; gap: 10px; justify-items: start; }
 .texts > * { max-width: 100%; }
 .texts .kv, .texts .contract, .texts .edit { justify-self: stretch; }

@@ -96,7 +96,7 @@ function canDismiss(m: Character) {
       <span class="rank" :class="{ stamp: stamped[m.id] }" :title="m.isPlayer ? '冒險者公會的階級（功績與晉升考核）' : '依等級換算的階級'">{{ rank(m) }}</span>
 
       <div class="top">
-        <button class="pic ghost" title="角色設定與形象圖" @click="emit('detail', m.id, 'profile')"><Avatar :id="m.id" :size="104" /></button>
+        <button class="pic ghost" title="管理立繪" @click="emit('detail', m.id, 'portraits')"><Avatar :id="m.id" :size="104" /></button>
         <div class="who">
           <h3>
             <span :style="{ color: genderDef(m.gender)?.color }">{{ m.name }}</span>

@@ -1,21 +1,42 @@
+import 'fake-indexeddb/auto'
+import { Blob as NodeBlob } from 'node:buffer'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount, type VueWrapper } from '@vue/test-utils'
 import { defineComponent, h, nextTick } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 import CombatView from '@/components/CombatView.vue'
-import { cutInForAbility } from '@/components/combat/presentation'
 import { isMobile } from '@/components/mobile/mobile'
-import { combatant, startCombat } from '@/engine/combat'
+import { combatant, startCombat, type Combatant } from '@/engine/combat'
+import { weaponDef } from '@/engine/data'
 import { newGame } from '@/engine/state'
+import type { GameState } from '@/engine/types'
 import { useGame } from '@/stores/game'
+import { BUILTIN_PORTRAIT_ID } from '@/stores/portraitLibrary'
+import { builtinPortrait, portraitKey, usePortraits } from '@/stores/portraits'
 import { useSettings } from '@/stores/settings'
+
+const artUrl = (name: string) => `blob:image/x-${name}`
+const cutInImage = (view: VueWrapper) => view.get('.stage-cutin img').attributes('src')
+const waitForImage = (view: VueWrapper, url: string) => vi.waitFor(() => expect(cutInImage(view)).toBe(url), { interval: 5 })
+
+async function addArt(state: GameState, name: string, person = 'pc') {
+  const blob = new NodeBlob(['test'], { type: `image/x-${name}` }) as unknown as Blob
+  return usePortraits().addLibraryPortrait(portraitKey(state, person), { blob, time: Date.now() })
+}
 
 describe('高級戰鬥演出', () => {
   let wrapper: VueWrapper | undefined
 
-  beforeEach(() => {
+  beforeEach(async () => {
     localStorage.clear()
     setActivePinia(createPinia())
+    vi.stubGlobal('Blob', NodeBlob)
+    vi.stubGlobal('Image', class {
+      src = ''
+      async decode() { if (this.src === artUrl('broken')) throw new Error('broken image') }
+    })
+    vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) => `blob:${'type' in blob ? blob.type : ''}`)
+    await usePortraits().pruneExcept(new Set())
   })
 
   afterEach(() => {
@@ -23,9 +44,11 @@ describe('高級戰鬥演出', () => {
     wrapper = undefined
     isMobile.value = false
     vi.useRealTimers()
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
   })
 
-  async function setup(count = 1, fx: 'lite' | 'off' = 'off') {
+  async function setup(count = 1, fx: 'full' | 'lite' | 'off' = 'off', configure?: (state: GameState, pc: Combatant) => Promise<void>) {
     const game = useGame()
     const settings = useSettings()
     settings.advancedCombatPresentation = true
@@ -42,6 +65,7 @@ describe('高級戰鬥演出', () => {
     pc.slots = [2, 2, 2, 2]
     pc.slotMax = [2, 2, 2, 2]
     for (const foe of combat.combatants.filter((unit) => unit.side === 'enemy')) foe.hp = foe.maxHp = 500
+    await configure?.(state, pc)
     game.state = state
     wrapper = mount(defineComponent({ setup: () => () => game.state?.combat ? h(CombatView) : null }))
     const view = wrapper
@@ -94,29 +118,35 @@ describe('高級戰鬥演出', () => {
     expect(tabs()).toEqual(['基本', '技能', '法術', '戲法', '慾望', '道具'])
   })
 
-  it('auto-selects a sole legal target, holds input for a configured cut-in, and plays it on each use', async () => {
-    vi.useFakeTimers()
-    const { game, combat, view, button, ability } = await setup(5, 'lite')
+  it('auto-selects a sole target and plays the exact portrait before feedback on every use', async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    const { game, combat, view, button, ability } = await setup(5, 'lite', async (state) => {
+      const key = portraitKey(state, 'pc')
+      const portraits = usePortraits()
+      await portraits.setPortraitPurpose(key, 'main', await addArt(state, 'main'))
+      await portraits.setPortraitPurpose(key, 'melee', await addArt(state, 'melee'))
+      await portraits.setPortraitSkills(key, await addArt(state, 'signature'), ['righteous_strike'])
+    })
     for (const unit of combat.combatants) if (unit.side === 'enemy' && unit.id !== 'e5') unit.hp = 0
     await nextTick()
     const act = vi.spyOn(game, 'act')
     await button('技能').trigger('click')
     await ability('正義一擊').trigger('click')
     expect(act).toHaveBeenCalledWith({ type: 'ability', ability: 'righteous_strike', target: 'e5' })
-    expect(view.find('.stage-cutin').exists()).toBe(true)
+    await waitForImage(view, artUrl('signature'))
+    expect(view.get('[data-fighter-id="pc"] .stage-unit-art img').attributes('src')).toBe(artUrl('main'))
     expect(button('結束回合').element).toHaveProperty('disabled', true)
-    await vi.advanceTimersByTimeAsync(380)
+    await vi.advanceTimersByTimeAsync(550)
     expect(view.find('.stage-cutin').exists()).toBe(false)
     expect(view.get('.stage-feedback').text()).toContain('正義一擊')
     expect(button('結束回合').element).toHaveProperty('disabled', false)
     await ability('正義一擊').trigger('click')
-    expect(view.find('.stage-cutin').exists()).toBe(true)
+    await waitForImage(view, artUrl('signature'))
     expect(act).toHaveBeenCalledTimes(2)
   })
 
   it('resolves spell slots and items through the existing engine without adding a cut-in to unconfigured abilities', async () => {
     const { combat, pc, view, button, ability } = await setup(2)
-    expect(cutInForAbility('fireball', 'pc')).toBeUndefined()
     await button('法術').trigger('click')
     await button('4 環 2/2').trigger('click')
     expect(ability('火球術').text()).toContain('3→4 環')
@@ -132,15 +162,147 @@ describe('高級戰鬥演出', () => {
     expect(pc.hp).toBeGreaterThan(1)
   })
 
+  it('plays the first target feedback as the cut-in exits and leaves later targets in order', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const { game, view, button } = await setup(2, 'full', async (state) => {
+      const key = portraitKey(state, 'pc')
+      await usePortraits().setPortraitSkills(key, await addArt(state, 'signature'), ['fireball'])
+    })
+    const combat = game.state!.combat!
+    combatant(combat, 'e1').hp = 480
+    combatant(combat, 'e2').hp = 470
+    combat.timeline.push(
+      { seq: 1, actor: 'pc', action: '準備', result: 'none', combatAction: { type: 'ability', abilityId: 'fireball', leadIn: 1 } },
+      { seq: 2, actor: 'pc', action: '火球術', target: 'e1', result: 'success', effects: [{ type: 'damage', target: 'e1', amount: 20 }] },
+      { seq: 3, actor: 'pc', action: '火球術', target: 'e2', result: 'success', effects: [{ type: 'damage', target: 'e2', amount: 30 }] },
+    )
+    await waitForImage(view, artUrl('signature'))
+    const vitals = (id: string) => view.get(`[data-fighter-id="${id}"] .stage-unit-vitals`).text()
+    expect(vitals('e1')).toBe('500 / 500 HP')
+    expect(vitals('e2')).toBe('500 / 500 HP')
+
+    await vi.advanceTimersByTimeAsync(600)
+    expect(view.find('.stage-field.cut-in-dim .stage-cutin').exists()).toBe(true)
+    expect(view.find('.stage-cutin.struck').exists()).toBe(false)
+    expect(vitals('e1')).toBe('500 / 500 HP')
+
+    await vi.advanceTimersByTimeAsync(45)
+    expect(view.find('.stage-cutin.struck').exists()).toBe(true)
+    expect(view.find('.stage-field.cut-in-dim').exists()).toBe(false)
+    expect(vitals('e1')).toBe('480 / 500 HP')
+    expect(vitals('e2')).toBe('500 / 500 HP')
+    expect(button('結束回合').element.disabled).toBe(true)
+
+    await vi.advanceTimersByTimeAsync(400)
+    expect(view.find('.stage-cutin').exists()).toBe(false)
+    expect(vitals('e2')).toBe('470 / 500 HP')
+    expect(button('結束回合').element.disabled).toBe(false)
+  })
+
+  it('uses generic melee, ranged and casting art, including a broken exact image and a multi-target spell', async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    const { combat, view, button, ability } = await setup(2, 'lite', async (state, pc) => {
+      pc.abilities.push('fire_bolt')
+      const key = portraitKey(state, 'pc')
+      const portraits = usePortraits()
+      await portraits.setPortraitPurpose(key, 'melee', await addArt(state, 'melee'))
+      await portraits.setPortraitPurpose(key, 'ranged', await addArt(state, 'ranged'))
+      await portraits.setPortraitPurpose(key, 'casting', await addArt(state, 'casting'))
+      await portraits.setPortraitSkills(key, await addArt(state, 'broken'), ['righteous_strike'])
+    })
+    const target = () => view.get('[data-fighter-id="e1"]').trigger('click')
+    await button('技能').trigger('click')
+    await ability('正義一擊').trigger('click')
+    expect(view.find('.stage-cutin').exists()).toBe(false)
+    await target()
+    await waitForImage(view, artUrl('melee'))
+    await vi.advanceTimersByTimeAsync(550)
+
+    // An in-progress save made before the ranged flag was added still knows a bow by its weapon definition.
+    const { ranged: _ranged, ...oldBow } = weaponDef('longbow')
+    combatant(combat, 'pc').weapon = oldBow
+    await button('基本').trigger('click')
+    await ability('普攻').trigger('click')
+    await target()
+    await waitForImage(view, artUrl('ranged'))
+    await vi.advanceTimersByTimeAsync(550)
+
+    await button('法術').trigger('click')
+    await ability('火球術').trigger('click')
+    await waitForImage(view, artUrl('casting'))
+    await vi.advanceTimersByTimeAsync(780)
+    expect(view.find('.stage-cutin').exists()).toBe(false)
+    expect(combat.timeline.filter((entry) => entry.combatAction?.type === 'ability' && entry.combatAction.abilityId === 'fireball')).toHaveLength(1)
+
+    await button('戲法').trigger('click')
+    await ability('火焰箭').trigger('click')
+    await target()
+    await waitForImage(view, artUrl('casting'))
+  })
+
+  it('switches formation art only when displayed HP goes below 30% and restores it after healing', async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    const { game, view } = await setup(1, 'lite', async (state, pc) => {
+      pc.maxHp = 100
+      pc.hp = 30
+      const key = portraitKey(state, 'pc')
+      const portraits = usePortraits()
+      await portraits.setPortraitPurpose(key, 'main', await addArt(state, 'main'))
+      await portraits.setPortraitPurpose(key, 'injured', await addArt(state, 'injured'))
+    })
+    const formationImage = () => view.get('[data-fighter-id="pc"] .stage-unit-art img').attributes('src')
+    expect(formationImage()).toBe(artUrl('main'))
+    const combat = game.state!.combat!
+    const pc = combatant(combat, 'pc')
+    pc.hp = 29
+    combat.timeline.push(
+      { seq: 1, actor: 'e1', action: '準備', result: 'none' },
+      { seq: 2, actor: 'e1', action: '攻擊', result: 'success', effects: [{ type: 'damage', target: 'pc', amount: 1 }] },
+    )
+    await nextTick()
+    expect(formationImage()).toBe(artUrl('main'))
+    await vi.advanceTimersByTimeAsync(230)
+    await vi.waitFor(() => expect(formationImage()).toBe(artUrl('injured')), { interval: 5 })
+    pc.hp = 30
+    combat.timeline.push({ seq: 3, actor: 'pc', action: '治療', result: 'success', effects: [{ type: 'heal', target: 'pc', amount: 1 }] })
+    await nextTick()
+    expect(formationImage()).toBe(artUrl('main'))
+  })
+
+  it('reads the fixed NPC’s original portrait for an AI action using its persistent NPC ID', async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    const { game, view, button } = await setup(1, 'lite', async (state) => {
+      const npc = combatant(state.combat!, 'e1')
+      npc.npcId = 'npc_ael'
+      npc.abilities = []
+      await usePortraits().setPortraitPurpose(portraitKey(state, npc.npcId), 'melee', BUILTIN_PORTRAIT_ID)
+    })
+    await button('結束回合').trigger('click')
+    await waitForImage(view, builtinPortrait('npc_ael')!)
+    expect(game.state!.combat!.timeline.some((entry) => entry.actor === 'e1' && entry.combatAction?.type === 'attack')).toBe(true)
+    expect(button('結束回合').element.disabled).toBe(true)
+  })
+
+  it('shows ordinary feedback for an accepted skill with no art', async () => {
+    const { view, button, ability } = await setup(1, 'lite')
+    await button('技能').trigger('click')
+    await ability('正義一擊').trigger('click')
+    await vi.waitFor(() => expect(view.get('.stage-feedback').text()).toContain('正義一擊'))
+    expect(view.find('.stage-cutin').exists()).toBe(false)
+    expect(button('結束回合').element.disabled).toBe(false)
+  })
+
   it('clears an in-progress cut-in when a saved battle replaces the current state', async () => {
-    vi.useFakeTimers()
-    const { game, view, button, ability } = await setup(1, 'lite')
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    const { game, view, button, ability } = await setup(1, 'lite', async (state) => {
+      await usePortraits().setPortraitSkills(portraitKey(state, 'pc'), await addArt(state, 'signature'), ['righteous_strike'])
+    })
     const restored = newGame({ name: '讀檔角色', race: 'human', classId: 'paladin', seed: 8 })
     startCombat(restored, [['goblin', 1]])
     restored.combat!.turn = restored.combat!.order.indexOf('pc')
     await button('技能').trigger('click')
     await ability('正義一擊').trigger('click')
-    expect(view.find('.stage-cutin').exists()).toBe(true)
+    await waitForImage(view, artUrl('signature'))
     game.state = restored
     await nextTick()
     expect(view.find('.stage-cutin').exists()).toBe(false)
@@ -161,6 +323,7 @@ describe('高級戰鬥演出', () => {
     await button('繼續冒險').trigger('click')
     expect(game.state?.combat).toBeFalsy()
     expect(game.state?.reports.at(-1)?.kind).toBe('combat')
+    expect(game.state?.reports.at(-1)?.timeline?.every((entry) => !entry.combatAction)).toBe(true)
     expect(view.find('.advanced-combat').exists()).toBe(false)
   })
 })

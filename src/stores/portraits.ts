@@ -6,8 +6,10 @@
 // - `種子:角色id`：目前的形象圖（隊伍、關係裡顯示的那張）
 // - `種子:角色id~時間`：生成過的每一版（最多 MAX_VERSIONS 版；目前的形象圖那版不會被擠掉）
 // - `種子:角色id!desc`：玩家改過、要記住的描述（之後「重新生成」也用）
+// - `種子:角色id!art:立繪id`：正式收錄的立繪
+// - `種子:角色id!library`：立繪的用途與技能綁定
 // - `種子:@scene:日誌id`：日誌插圖（stores/scenes.ts）
-// 匯出只帶目前的形象圖與日誌插圖，不帶舊版與描述。
+// 附圖匯出包含主要形象、正式收錄的立繪、綁定與日誌插圖。
 //
 // 固定 NPC 的內建形象圖（src/assets/portraits/<npc id>.webp，tools/portraits/finalize.py 轉出來的）：
 // 玩家還沒有自己的圖時顯示，也可以當微調的底圖、日誌插圖的參考圖；不存進資料庫、不跟著存檔匯出。
@@ -25,6 +27,7 @@ import { fitImage } from '@/narrator/imageUtils'
 import type { GameState } from '@/engine/types'
 import { OTHER_USAGE, useGame } from './game'
 import { useImageSettings } from './image'
+import { BUILTIN_PORTRAIT_ID, PORTRAIT_NAME_LIMIT, PORTRAIT_PURPOSES, type LibraryPortrait, type PortraitArchive, type PortraitBindings, type PortraitLibrary, type PortraitLibraryFile, type PortraitLibrarySettings, type PortraitPurpose } from './portraitLibrary'
 import { useSettings } from './settings'
 
 const DB = 'elondia-portraits'
@@ -34,6 +37,8 @@ export const MAX_VERSIONS = 8
 
 export interface PortraitRecord {
   blob: Blob
+  /** 舊版留空，使用該角色原有的版本時間作為穩定 ID。 */
+  portraitId?: string
   /** 生成時送出的提示詞（上傳的圖片沒有） */
   prompt?: string
   /** 有預處理時，預處理前的語意描述 */
@@ -79,20 +84,38 @@ function db(): Promise<IDBDatabase> {
   return dbPromise
 }
 
-async function tx<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
-  const d = await db()
+function request<T>(req: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
-    const req = fn(d.transaction(STORE, mode).objectStore(STORE))
     req.onsuccess = () => resolve(req.result)
     req.onerror = () => reject(req.error ?? new Error('圖片資料庫出錯'))
   })
 }
 
+async function portraitTransaction<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => Promise<T>): Promise<T> {
+  const transaction = (await db()).transaction(STORE, mode)
+  const completed = new Promise<void>((resolve, reject) => {
+    transaction.oncomplete = () => resolve()
+    transaction.onabort = () => reject(transaction.error ?? new Error('圖片資料庫操作已取消'))
+  })
+  try {
+    const [result] = await Promise.all([run(transaction.objectStore(STORE)), completed])
+    return result
+  } catch (error) {
+    try { transaction.abort() } catch { /* 已經結束 */ }
+    await completed.catch(() => undefined)
+    throw error
+  }
+}
+
+async function storedKeys(store: IDBObjectStore, range?: IDBKeyRange): Promise<string[]> {
+  return (await request(store.getAllKeys(range))).map(String)
+}
+
 /** 讀、寫、刪一筆（日誌插圖也用同一個資料庫） */
-export const idbGet = <T>(key: string) => tx<T | undefined>('readonly', (s) => s.get(key))
-export const idbPut = (key: string, value: unknown) => tx('readwrite', (s) => s.put(value, key))
-export const idbDelete = (key: string) => tx('readwrite', (s) => s.delete(key))
-export const idbKeys = async (): Promise<string[]> => (await tx<IDBValidKey[]>('readonly', (s) => s.getAllKeys())).map(String)
+export const idbGet = <T>(key: string) => portraitTransaction<T | undefined>('readonly', (s) => request(s.get(key)))
+export const idbPut = (key: string, value: unknown) => portraitTransaction('readwrite', (s) => request(s.put(value, key)))
+export const idbDelete = (key: string) => portraitTransaction('readwrite', (s) => request(s.delete(key)))
+export const idbKeys = () => portraitTransaction('readonly', storedKeys)
 
 /** 固定 NPC 的內建形象圖：npc id → 網址 */
 const BUILTIN: Record<string, string> = Object.fromEntries(
@@ -102,19 +125,23 @@ const BUILTIN: Record<string, string> = Object.fromEntries(
 
 /** 這個角色的內建形象圖（只有固定 NPC 可能有） */
 export function builtinPortrait(id: string): string | undefined {
-  return BUILTIN[id]
+  return Object.hasOwn(BUILTIN, id) ? BUILTIN[id] : undefined
 }
 
 /** 圖片 key 對應的內建形象圖（日誌插圖、舊版、描述的 key 沒有） */
 function builtinFor(key: string): string | undefined {
   if (isSideKey(key) || key.includes(':@')) return undefined
-  return BUILTIN[key.slice(key.indexOf(':') + 1)]
+  return builtinPortrait(key.slice(key.indexOf(':') + 1))
 }
 
 /** 目前的形象圖：自己的圖，沒有時是內建形象圖（微調的底圖、日誌插圖的參考圖用） */
 export async function currentPortraitBlob(key: string): Promise<Blob | undefined> {
   const rec = await idbGet<PortraitRecord>(key).catch(() => undefined)
   if (rec?.blob) return rec.blob
+  return builtinPortraitBlob(key)
+}
+
+async function builtinPortraitBlob(key: string): Promise<Blob | undefined> {
   const url = builtinFor(key)
   if (!url) return undefined
   const res = await fetch(url)
@@ -126,10 +153,63 @@ export function portraitKey(state: Pick<GameState, 'seed'>, id: string): string 
   return `${state.seed}:${id}`
 }
 
-/** 舊版、記住的描述這類附屬的 key（不是一張「目前的圖」） */
-export const isSideKey = (key: string) => key.includes('~') || key.endsWith('!desc')
+const ART = '!art:'
+const LIBRARY = '!library'
+/** 舊版、描述與正式立繪庫的附屬記錄 */
+export const isSideKey = (key: string) => key.includes('~') || key.endsWith('!desc') || key.includes(ART) || key.endsWith(LIBRARY)
 export const versionKey = (key: string, time: number) => `${key}~${time}`
 const descKey = (key: string) => `${key}!desc`
+
+const artKey = (key: string, id: string) => `${key}${ART}${id}`
+const bindingKey = (key: string) => `${key}${LIBRARY}`
+const validCustomPortraitId = (id: unknown): id is string =>
+  typeof id === 'string' && id !== BUILTIN_PORTRAIT_ID && /^[a-zA-Z0-9_-]+$/.test(id)
+export const portraitIdOf = (rec: Pick<PortraitMeta, 'portraitId' | 'time'>) =>
+  validCustomPortraitId(rec.portraitId) ? rec.portraitId : `legacy-${rec.time}`
+const newPortraitId = () => `p-${crypto.randomUUID?.() ?? Array.from(crypto.getRandomValues(new Uint32Array(4)), (part) => part.toString(16).padStart(8, '0')).join('')}`
+const emptySettings = (): PortraitLibrarySettings => ({ purposes: {}, skills: {} })
+const getRecord = <T>(store: IDBObjectStore, key: string) => request<T | undefined>(store.get(key))
+
+function isCharacterKey(key: string) {
+  const split = key.indexOf(':')
+  const id = key.slice(split + 1)
+  return split > 0 && Number.isFinite(Number(key.slice(0, split))) && !!id && !id.startsWith('@') && !isSideKey(key)
+}
+
+function requireCharacterKey(key: string) {
+  if (isCharacterKey(key)) return
+  throw new Error('找不到這個角色的立繪庫')
+}
+
+async function readLibrarySettings(store: IDBObjectStore, key: string) {
+  return await getRecord<PortraitLibrarySettings>(store, bindingKey(key)) ?? emptySettings()
+}
+
+function cleanBindings(bindings: Partial<PortraitBindings>, ids: ReadonlySet<string>, key: string): PortraitBindings {
+  const hasBuiltin = !!builtinFor(key)
+  const matches = (id: unknown): id is string => typeof id === 'string'
+    && (ids.has(id) || (id === BUILTIN_PORTRAIT_ID && hasBuiltin))
+  const purposes: PortraitBindings['purposes'] = {}
+  for (const { id } of PORTRAIT_PURPOSES) {
+    if (id === 'main') continue
+    const image = bindings.purposes?.[id]
+    if (matches(image)) purposes[id] = image
+  }
+  const skills = Object.fromEntries(Object.entries(bindings.skills ?? {}).filter(([skill, id]) => skill.trim() && matches(id)))
+  return { purposes, skills }
+}
+
+function cleanPortraitNames(names: unknown, ids: ReadonlySet<string>, key: string) {
+  if (!names || typeof names !== 'object' || Array.isArray(names)) return undefined
+  const valid: [string, string][] = []
+  for (const [id, value] of Object.entries(names as Record<string, unknown>)) {
+    if (!ids.has(id) && (id !== BUILTIN_PORTRAIT_ID || !builtinFor(key))) continue
+    if (typeof value !== 'string') continue
+    const name = value.trim().slice(0, PORTRAIT_NAME_LIMIT)
+    if (name) valid.push([id, name])
+  }
+  return valid.length ? Object.fromEntries(valid) : undefined
+}
 
 /** 放進匯出存檔的形象圖：圖片轉成 data URL */
 export interface PortraitFile extends PortraitMeta {
@@ -150,6 +230,64 @@ function fromDataUrl(url: string): Blob {
   const bytes = new Uint8Array(bin.length)
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
   return new Blob([bytes], { type: m[1] })
+}
+
+interface LibraryRecords {
+  images: Map<string, PortraitRecord>
+  settings: PortraitLibrarySettings
+}
+
+interface PortraitArchiveRecords {
+  pictures: Map<string, PortraitRecord>
+  libraries: Map<string, LibraryRecords>
+}
+
+function libraryRecords(libraries: PortraitArchiveRecords['libraries'], key: string): LibraryRecords {
+  let library = libraries.get(key)
+  if (!library) {
+    library = { images: new Map(), settings: emptySettings() }
+    libraries.set(key, library)
+  }
+  return library
+}
+
+async function readArchiveRecords(store: IDBObjectStore, keys: string[]): Promise<PortraitArchiveRecords> {
+  const pictures = new Map<string, PortraitRecord>()
+  const libraries = new Map<string, LibraryRecords>()
+  await Promise.all(keys.map(async (key) => {
+    if (key.endsWith(LIBRARY)) {
+      const characterKey = key.slice(0, -LIBRARY.length)
+      libraryRecords(libraries, characterKey).settings = await readLibrarySettings(store, characterKey)
+      return
+    }
+    const index = key.indexOf(ART)
+    if (index < 0 && isSideKey(key)) return
+    const record = await getRecord<PortraitRecord>(store, key)
+    if (!record?.blob) return
+    if (index < 0) pictures.set(key, record)
+    else if (record.portraitId !== BUILTIN_PORTRAIT_ID) libraryRecords(libraries, key.slice(0, index)).images.set(portraitIdOf(record), record)
+  }))
+  return { pictures, libraries }
+}
+
+function countArchiveRecords({ pictures, libraries }: PortraitArchiveRecords) {
+  let count = pictures.size
+  for (const [key, library] of libraries) {
+    const main = pictures.get(key)
+    count += library.images.size - (main && library.images.has(portraitIdOf(main)) ? 1 : 0)
+  }
+  return count
+}
+
+async function encodePortrait(record: PortraitRecord): Promise<PortraitFile> {
+  const { blob, ...meta } = record
+  return { ...meta, data: await toDataUrl(blob) }
+}
+
+function decodePortrait(file: PortraitFile): PortraitRecord {
+  const { data, ...meta } = file
+  const time = Number(meta.time)
+  return { ...meta, blob: fromDataUrl(data), time: Number.isFinite(time) ? time : Date.now() }
 }
 
 /** 一般模式的微調：選一個（或自己寫一句），以目前的圖為底重畫 */
@@ -276,7 +414,7 @@ export const usePortraits = defineStore('portraits', () => {
     // 各版用時間當 key，也用時間認出目前的那版：同一毫秒已經有一版時往後挪，不蓋掉它
     let time = rec.time
     while (list.some((v) => v.time === time)) time += 1
-    if (time !== rec.time) rec = { ...rec, time }
+    rec = { ...rec, portraitId: rec.portraitId ?? newPortraitId(), time }
     const vkey = versionKey(key, rec.time)
     await idbPut(vkey, rec)
     if (makeCurrent) await put(key, rec)
@@ -342,6 +480,148 @@ export const usePortraits = defineStore('portraits', () => {
   async function upload(key: string, file: File) {
     if (!file.type.startsWith('image/')) throw new Error('只能上傳圖片')
     await addVersion(key, { blob: file, from: 'upload', time: Date.now() }, true)
+  }
+
+  // ---- 正式收錄的立繪 ----
+
+  function libraryImageMeta(rec: PortraitRecord): LibraryPortrait {
+    const { blob: _blob, ...meta } = rec
+    return { ...meta, portraitId: portraitIdOf(rec) }
+  }
+
+  function loadLibrary(key: string): Promise<PortraitLibrary> {
+    requireCharacterKey(key)
+    return portraitTransaction('readonly', async (store) => {
+      const prefix = `${key}${ART}`
+      const [current, collected, settings] = await Promise.all([
+        getRecord<PortraitRecord>(store, key),
+        request<PortraitRecord[]>(store.getAll(IDBKeyRange.bound(prefix, `${prefix}\uffff`))),
+        readLibrarySettings(store, key),
+      ])
+      const images = new Map(collected.filter((record) => record.portraitId !== BUILTIN_PORTRAIT_ID)
+        .map((record) => [portraitIdOf(record), libraryImageMeta(record)]))
+      const mainId = current?.blob ? portraitIdOf(current) : undefined
+      if (mainId && current) images.set(mainId, libraryImageMeta(current))
+      const ids = new Set(images.keys())
+      const names = cleanPortraitNames(settings.names, ids, key)
+      return {
+        mainId,
+        images: [...images.values()].sort((a, b) => b.time - a.time),
+        bindings: cleanBindings(settings, ids, key),
+        ...(names ? { names } : {}),
+      }
+    })
+  }
+
+  async function findLibraryImage(store: IDBObjectStore, key: string, id: string): Promise<PortraitRecord | undefined> {
+    if (!validCustomPortraitId(id)) return undefined
+    const current = await getRecord<PortraitRecord>(store, key)
+    if (current?.blob && portraitIdOf(current) === id) return current
+    return getRecord<PortraitRecord>(store, artKey(key, id))
+  }
+
+  async function libraryPortraitBlob(key: string, id: string): Promise<Blob | undefined> {
+    requireCharacterKey(key)
+    if (id === BUILTIN_PORTRAIT_ID) return builtinPortraitBlob(key)
+    return portraitTransaction('readonly', async (store) => (await findLibraryImage(store, key, id))?.blob)
+  }
+
+  async function renamePortrait(key: string, id: string, name: string) {
+    requireCharacterKey(key)
+    const title = name.trim()
+    if (!title || title.length > PORTRAIT_NAME_LIMIT) throw new Error(`立繪名稱需為 1 到 ${PORTRAIT_NAME_LIMIT} 字`)
+    await portraitTransaction('readwrite', async (store) => {
+      const exists = id === BUILTIN_PORTRAIT_ID ? builtinFor(key) : (await findLibraryImage(store, key, id))?.blob
+      if (!exists) throw new Error('找不到這張立繪')
+      const settings = await readLibrarySettings(store, key)
+      settings.names = { ...settings.names, [id]: title }
+      await request(store.put(settings, bindingKey(key)))
+    })
+  }
+
+  /** 直接收錄新圖（用於指定用途的生成或上傳）。 */
+  async function addLibraryPortrait(key: string, record: PortraitRecord): Promise<string> {
+    requireCharacterKey(key)
+    if (!record.blob.type.startsWith('image/')) throw new Error('只能收錄圖片')
+    const id = newPortraitId()
+    await idbPut(artKey(key, id), { ...record, portraitId: id })
+    return id
+  }
+
+  /** 將主要形象或一筆生成歷史收錄到正式立繪庫。重複收錄同一張圖時沿用 ID。 */
+  function collectPortrait(key: string, sourceKey = key): Promise<string> {
+    requireCharacterKey(key)
+    if (sourceKey !== key && !sourceKey.startsWith(`${key}~`)) throw new Error('這張形象圖不屬於此角色')
+    return portraitTransaction('readwrite', async (store) => {
+      const record = await getRecord<PortraitRecord>(store, sourceKey)
+      if (!record?.blob) throw new Error('找不到這張形象圖')
+      const id = portraitIdOf(record)
+      await request(store.put({ ...record, portraitId: id }, artKey(key, id)))
+      return id
+    })
+  }
+
+  /** 自訂立繪收入立繪庫，內建原版沿用遊戲圖檔。 */
+  async function keepLibraryImage(store: IDBObjectStore, key: string, id: string) {
+    if (id === BUILTIN_PORTRAIT_ID) {
+      if (!builtinFor(key)) throw new Error('這個角色沒有內建立繪')
+      return undefined
+    }
+    const record = await findLibraryImage(store, key, id)
+    if (!record?.blob) throw new Error('找不到這張立繪')
+    const collected = { ...record, portraitId: id }
+    await request(store.put(collected, artKey(key, id)))
+    return collected
+  }
+
+  async function setPortraitPurpose(key: string, purpose: PortraitPurpose, id: string | null) {
+    requireCharacterKey(key)
+    const current = await portraitTransaction('readwrite', async (store) => {
+      if (purpose === 'main') {
+        const record = id ? await keepLibraryImage(store, key, id) : undefined
+        if (record) await request(store.put(record, key))
+        else await request(store.delete(key))
+        return record
+      }
+      const bindings = await readLibrarySettings(store, key)
+      if (id) {
+        await keepLibraryImage(store, key, id)
+        bindings.purposes[purpose] = id
+      } else delete bindings.purposes[purpose]
+      await request(store.put(bindings, bindingKey(key)))
+    })
+    if (purpose === 'main') show(key, current)
+  }
+
+  /** 儲存這張圖綁定的所有技能；同一個技能重新指定時換到新圖。 */
+  async function setPortraitSkills(key: string, id: string, skillIds: readonly string[]) {
+    requireCharacterKey(key)
+    await portraitTransaction('readwrite', async (store) => {
+      const bindings = await readLibrarySettings(store, key)
+      await keepLibraryImage(store, key, id)
+      const skills = Object.entries(bindings.skills).filter(([, image]) => image !== id)
+      for (const skill of skillIds) if (skill.trim()) skills.push([skill, id])
+      bindings.skills = Object.fromEntries(skills)
+      await request(store.put(bindings, bindingKey(key)))
+    })
+  }
+
+  async function removeLibraryPortrait(key: string, id: string) {
+    requireCharacterKey(key)
+    if (id === BUILTIN_PORTRAIT_ID) throw new Error('內建原版立繪無法刪除')
+    if (!validCustomPortraitId(id)) return
+    await portraitTransaction('readwrite', async (store) => {
+      const current = await getRecord<PortraitRecord>(store, key)
+      if (current?.blob && portraitIdOf(current) === id) throw new Error('這張立繪是主要形象，請先切換主要形象')
+      const bindings = await readLibrarySettings(store, key)
+      for (const { id: purpose } of PORTRAIT_PURPOSES) {
+        if (purpose !== 'main' && bindings.purposes[purpose] === id) delete bindings.purposes[purpose]
+      }
+      bindings.skills = Object.fromEntries(Object.entries(bindings.skills).filter(([, image]) => image !== id))
+      if (bindings.names) delete bindings.names[id]
+      await request(store.put(bindings, bindingKey(key)))
+      await request(store.delete(artKey(key, id)))
+    })
   }
 
   // ---- 描述 ----
@@ -416,22 +696,22 @@ export const usePortraits = defineStore('portraits', () => {
     }
   }
 
-  /** 生成形象插圖：組成描述 →（選了預處理時）請大語言模型依指示改寫 → 送給生圖服務；成為新的一版與目前的形象圖 */
-  async function generate(state: GameState, id: string) {
+  /** 生成新的一版。立繪庫新增圖片時可保留目前的主要形象。 */
+  async function generate(state: GameState, id: string, { makeCurrent = true } = {}) {
     const key = portraitKey(state, id)
     const image = useImageSettings()
     const service = image.service
-    await withJob(key, { stage: 'tags', semantic: describe(state, id) }, async (signal, step) => {
+    return withJob(key, { stage: 'tags', semantic: describe(state, id) }, async (signal, step) => {
       const semantic = jobs.value[key]!.semantic!
       if (!image.ready(service)) throw new Error('插圖生成還沒設定好（⚙️ 設定 → 🎨 插圖生成）')
       const prompt = await preprocess(semantic, service, signal)
       if (prompt !== semantic) step({ tags: prompt })
       step({ stage: 'image' })
       const out = await render(service, { prompt, signal })
-      await addVersion(key, {
+      return addVersion(key, {
         blob: out.blob, prompt, ...(prompt !== semantic ? { semantic } : {}), service, ...(out.seed !== undefined ? { seed: out.seed } : {}),
         from: 'generate', time: Date.now(),
-      }, true)
+      }, makeCurrent)
     })
   }
 
@@ -482,18 +762,20 @@ export const usePortraits = defineStore('portraits', () => {
    * 一般模式的微調：以目前的形象圖為底重畫。preset 是 TWEAKS 的一個；text 是玩家自己寫的想改什麼（中文也可以）。
    * 寫了文字而且有預處理時，把「這次要改的」接在描述後面重新預處理；OpenAI 照文字指示改圖
    */
-  async function tweak(state: GameState, id: string, preset: string, text = '') {
+  async function tweak(state: GameState, id: string, preset: string, text = '', opts: { makeCurrent?: boolean; source?: { portraitId: string } | 'builtin' } = {}) {
     const key = portraitKey(state, id)
-    // 自己的圖，沒有時用內建形象圖當底圖
-    const rec = await idbGet<PortraitRecord>(key)
-    const base = rec?.blob ?? await currentPortraitBlob(key)
+    const selected = opts.source
+    const rec = typeof selected === 'object'
+      ? await portraitTransaction('readonly', (store) => findLibraryImage(store, key, selected.portraitId))
+      : selected ? undefined : await idbGet<PortraitRecord>(key)
+    const base = rec?.blob ?? (typeof selected === 'object' ? undefined : await builtinPortraitBlob(key))
     if (!base) throw new Error('還沒有形象圖可以微調')
     const image = useImageSettings()
     const service = image.service
     const p = TWEAKS[preset]
     const change = text.trim()
     const note = [p && preset !== 'variation' ? p.label : '', change].filter(Boolean).join('・') || (p?.label ?? '')
-    await withJob(key, { stage: 'image' }, async (signal, step) => {
+    return withJob(key, { stage: 'image' }, async (signal, step) => {
       if (!image.ready(service)) throw new Error('插圖生成還沒設定好（⚙️ 設定 → 🎨 插圖生成）')
       let prompt: string
       let semantic: string | undefined
@@ -508,10 +790,10 @@ export const usePortraits = defineStore('portraits', () => {
       const strength = change ? TWEAK_TEXT_STRENGTH : p?.strength ?? 0.4
       const negative = p?.negative ? [image.negativeFor(service), p.negative].filter(Boolean).join(', ') : undefined
       const out = await render(service, { prompt, signal, init: await initFrom(base, service, strength), ...(negative ? { negative } : {}) })
-      await addVersion(key, {
+      return addVersion(key, {
         blob: out.blob, prompt, ...(semantic ? { semantic } : rec?.semantic ? { semantic: rec.semantic } : {}), service,
         ...(out.seed !== undefined ? { seed: out.seed } : {}), ...(negative ? { negative } : {}), from: 'tweak', note, time: Date.now(),
-      }, true)
+      }, opts.makeCurrent ?? true)
     })
   }
 
@@ -550,51 +832,105 @@ export const usePortraits = defineStore('portraits', () => {
 
   // ---- 跟著存檔匯出、匯入；清理沒有存檔用到的圖 ----
 
-  /** 這一局（種子）的圖片數量（目前的形象圖與日誌插圖） */
+  /** 讀出這一局的圖片與綁定，快照中的主要形象與立繪庫資料屬於同一次讀取。 */
+  function snapshotArchive(seed: number) {
+    return portraitTransaction('readonly', async (store) => {
+      const prefix = `${seed}:`
+      const keys = await storedKeys(store, IDBKeyRange.bound(prefix, `${prefix}\uffff`))
+      return readArchiveRecords(store, keys)
+    })
+  }
+
   async function countFor(seed: number): Promise<number> {
     try {
-      return (await idbKeys()).filter((k) => k.startsWith(`${seed}:`) && !isSideKey(k)).length
+      return countArchiveRecords(await snapshotArchive(seed))
     } catch {
       return 0
     }
   }
 
-  /** 這一局的形象圖與日誌插圖：id → 圖片（舊版與記住的描述不帶） */
-  async function exportFor(seed: number): Promise<Record<string, PortraitFile>> {
-    const out: Record<string, PortraitFile> = {}
-    for (const key of (await idbKeys()).filter((k) => k.startsWith(`${seed}:`) && !isSideKey(k))) {
-      const rec = await idbGet<PortraitRecord>(key)
-      if (!rec?.blob) continue
-      const { blob, ...meta } = rec
-      out[key.slice(`${seed}:`.length)] = { ...meta, data: await toDataUrl(blob) }
+  /** 同一張圖同時是主要形象與收藏時，匯出檔裡只放一份圖片資料。 */
+  async function exportFor(seed: number): Promise<PortraitArchive> {
+    const { pictures, libraries } = await snapshotArchive(seed)
+    const prefixLength = `${seed}:`.length
+    const portraits: [string, PortraitFile][] = []
+    for (const [key, record] of pictures) portraits.push([key.slice(prefixLength), await encodePortrait(record)])
+    const portraitLibrary: [string, PortraitLibraryFile][] = []
+    for (const [key, library] of libraries) {
+      const current = pictures.get(key)
+      const mainId = current && portraitIdOf(current)
+      const imageIds = new Set(library.images.keys())
+      const bindings = cleanBindings(library.settings, imageIds, key)
+      const names = cleanPortraitNames(library.settings.names, mainId ? new Set([...imageIds, mainId]) : imageIds, key)
+      if (!library.images.size && !Object.keys(bindings.purposes).length && !Object.keys(bindings.skills).length && !names) continue
+      const images: [string, PortraitFile | null][] = []
+      for (const [id, image] of library.images) images.push([id, id === mainId ? null : await encodePortrait(image)])
+      portraitLibrary.push([key.slice(prefixLength), {
+        images: Object.fromEntries(images),
+        ...bindings,
+        ...(names ? { names } : {}),
+      }])
     }
-    return out
+    return {
+      ...(portraits.length ? { portraits: Object.fromEntries(portraits) } : {}),
+      ...(portraitLibrary.length ? { portraitLibrary: Object.fromEntries(portraitLibrary) } : {}),
+    }
   }
 
-  /** 還原匯入存檔裡的形象圖（同一個角色已經有圖時換成檔案裡的）；回傳還原的張數 */
-  async function importFor(seed: number, files: Record<string, PortraitFile>): Promise<number> {
-    let n = 0
-    for (const [id, f] of Object.entries(files)) {
-      if (!id || isSideKey(id) || typeof f?.data !== 'string') continue
-      const { data, ...meta } = f
-      await put(`${seed}:${id}`, { ...meta, blob: fromDataUrl(data), time: Number(meta.time) || Date.now() })
-      n++
+  /** 整批驗證圖片與綁定後寫入。同角色的綁定依新檔還原，已有的收藏依 ID 合併。 */
+  async function importFor(seed: number, archive: PortraitArchive): Promise<number> {
+    const pictures = new Map<string, PortraitRecord>()
+    const libraries = new Map<string, LibraryRecords>()
+    for (const [id, file] of Object.entries(archive.portraits ?? {})) {
+      if (!id || isSideKey(id) || typeof file?.data !== 'string') continue
+      pictures.set(`${seed}:${id}`, decodePortrait(file))
     }
-    if (n) imported.value++
+    for (const [id, library] of Object.entries(archive.portraitLibrary ?? {})) {
+      const key = `${seed}:${id}`
+      if (!isCharacterKey(key) || !library?.images || typeof library.images !== 'object') continue
+      const current = pictures.get(key)
+      const images = new Map<string, PortraitRecord>()
+      for (const [imageId, file] of Object.entries(library.images)) {
+        if (!validCustomPortraitId(imageId)) continue
+        if (file === null && current && portraitIdOf(current) === imageId) {
+          images.set(imageId, { ...current, portraitId: imageId })
+        } else if (typeof file?.data === 'string') {
+          images.set(imageId, { ...decodePortrait(file), portraitId: imageId })
+        }
+      }
+      const imageIds = new Set(images.keys())
+      const names = cleanPortraitNames(library.names, current ? new Set([...imageIds, portraitIdOf(current)]) : imageIds, key)
+      libraries.set(key, { images, settings: { ...cleanBindings(library, imageIds, key), ...(names ? { names } : {}) } })
+    }
+    await portraitTransaction('readwrite', async (store) => {
+      const writes: Promise<IDBValidKey>[] = []
+      for (const [key, record] of pictures) writes.push(request(store.put(record, key)))
+      for (const [key, library] of libraries) {
+        for (const [id, image] of library.images) writes.push(request(store.put(image, artKey(key, id))))
+        writes.push(request(store.put(library.settings, bindingKey(key))))
+      }
+      await Promise.all(writes)
+    })
+    for (const [key, record] of pictures) show(key, record)
+    const n = countArchiveRecords({ pictures, libraries })
+    if (n || libraries.size) imported.value++
     return n
   }
 
   /** 刪掉不屬於這些局（種子）的圖；回傳刪掉的張數 */
   async function pruneExcept(seeds: Set<number>): Promise<number> {
     const keep = new Set([...seeds].map(String))
-    let n = 0
-    for (const key of await idbKeys()) {
-      if (keep.has(key.split(':')[0]!)) continue
-      await idbDelete(key)
+    const { keys, count } = await portraitTransaction('readwrite', async (store) => {
+      const keys = (await storedKeys(store)).filter((key) => !keep.has(key.split(':')[0]!))
+      const count = countArchiveRecords(await readArchiveRecords(store, keys))
+      await Promise.all(keys.map((key) => request(store.delete(key))))
+      return { keys, count }
+    })
+    for (const key of keys) {
       if (key in urls.value) show(key, undefined)
-      if (!isSideKey(key)) n++
+      if (key in versionUrls.value) dropUrl(key)
     }
-    return n
+    return count
   }
 
   function cancel(key: string) {
@@ -609,6 +945,7 @@ export const usePortraits = defineStore('portraits', () => {
     urls, records, jobs, versions, versionUrls, descs, imported,
     load, upload, remove, describe, baseDescription, setDescription, generate, autoPortraits, retire, tweak, preprocessOnly, studioGenerate,
     loadVersions, useVersion, removeVersion, removeCurrent, versionBlob, preprocess, render, withJob,
+    loadLibrary, libraryPortraitBlob, renamePortrait, addLibraryPortrait, collectPortrait, setPortraitPurpose, setPortraitSkills, removeLibraryPortrait,
     cancel, clearError, countFor, exportFor, importFor, pruneExcept,
   }
 })

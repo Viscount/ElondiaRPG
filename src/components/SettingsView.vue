@@ -415,7 +415,7 @@ function doReset() {
           <option value="soon">也顯示快要能接的</option>
         </select>
       </label>
-      <label class="check"><input v-model="settings.advancedCombatPresentation" type="checkbox" /> 高級戰鬥演出 <Hint text="在電腦版戰鬥中顯示立繪戰場、行動順序與招牌技能演出。關閉時使用預設戰鬥介面。" /></label>
+      <label class="check"><input v-model="settings.advancedCombatPresentation" type="checkbox" /> 高級戰鬥演出 <Hint text="在電腦版戰鬥中顯示立繪戰場與行動順序，並使用立繪庫指定的受傷與行動立繪。關閉時使用預設戰鬥介面。" /></label>
       <label class="check"><input v-model="settings.turnBanner" type="checkbox" /> 戰鬥的回合提示 <Hint text="戰鬥中新的回合開始、輪到敵方、輪到你方的角色時，畫面中央閃過一條提示橫幅（不擋操作）。特效關閉時不顯示。" /></label>
       <label class="check"><input v-model="settings.background" type="checkbox" /> 背景圖 <Hint text="依所在的地區、城鎮或地下城換整頁背景（城鎮與地區依時段、地下城依深度，有那張圖才換）。還沒有圖的地方不顯示背景圖。" /></label>
       <label v-if="settings.background">

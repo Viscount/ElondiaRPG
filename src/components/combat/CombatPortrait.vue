@@ -8,12 +8,13 @@ import { useGame } from '@/stores/game'
 import { builtinPortrait, portraitKey, usePortraits } from '@/stores/portraits'
 import ContentIcon from '../icons/ContentIcon.vue'
 import GameIcon from '../ui/GameIcon.vue'
+import { combatPortraitPersonId } from './presentation'
 
 const props = defineProps<{ fighter: Combatant; full?: boolean; illustration?: string }>()
 const game = useGame()
 const content = useContent()
 const portraits = usePortraits()
-const personId = computed(() => props.fighter.npcId ?? (props.fighter.side === 'party' ? props.fighter.id : undefined))
+const personId = computed(() => combatPortraitPersonId(props.fighter))
 const key = computed(() => game.state && personId.value ? portraitKey(game.state, personId.value) : undefined)
 watch(key, (id) => { if (id) void portraits.load(id) }, { immediate: true })
 

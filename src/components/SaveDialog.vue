@@ -101,7 +101,7 @@ async function onFile(e: Event) {
     try {
       const preview = game.previewImport(text, f.name)
       if (preview.blocked) game.error = `匯入失敗：${preview.blocked}`
-      else if (preview.newWorld || preview.portraits) queue.value.push({ text, name: f.name, preview })
+      else if (preview.newWorld || preview.portraits || preview.hasPortraitLibrary) queue.value.push({ text, name: f.name, preview })
       else await game.importFile(text, f.name)
     } catch (err) {
       game.error = `匯入失敗：${err instanceof Error ? err.message : String(err)}`
@@ -146,7 +146,7 @@ function skipImport() {
     <div class="row tools small">
       <span class="muted">匯出時附上：</span>
       <label class="check"><input v-model="withContent" type="checkbox" /> 自訂內容</label>
-      <label class="check" title="這一局所有角色目前的形象圖與日誌插圖（不含舊版）；圖片很大，檔案會變大很多"><input v-model="withPortraitsOut" type="checkbox" /> 形象圖與插圖</label>
+      <label class="check" title="附上這一局的主要形象、正式立繪、立繪名稱、用途與技能綁定，以及日誌插圖。附圖會增加檔案大小。"><input v-model="withPortraitsOut" type="checkbox" /> 形象圖與插圖</label>
     </div>
 
     <section v-if="pending" class="panel importing">
@@ -155,8 +155,10 @@ function skipImport() {
       <p v-if="pending.preview.newWorld" class="small">
         <GameIcon name="world" :size="13" /> 這個存檔用的世界「{{ pending.preview.world?.name ?? '沒有記錄' }}」和這個瀏覽器的不同（或不存在）：會用存檔附帶的自訂內容建立新的世界「{{ pending.preview.newWorld }}」，存檔改用它。目前的世界不會變動。
       </p>
-      <label v-if="pending.preview.portraits" class="check">
-        <input v-model="withPortraitsIn" type="checkbox" /> 還原形象圖與插圖（{{ pending.preview.portraits }} 張）
+      <label v-if="pending.preview.portraits || pending.preview.hasPortraitLibrary" class="check">
+        <input v-model="withPortraitsIn" type="checkbox" />
+        <span v-if="pending.preview.portraits">還原形象圖與插圖（{{ pending.preview.portraits }} 張）</span>
+        <span v-else>還原立繪庫設定</span>
       </label>
       <div class="row">
         <button class="primary" @click="confirmImport"><GameIcon name="download" :size="15" /> 匯入</button>

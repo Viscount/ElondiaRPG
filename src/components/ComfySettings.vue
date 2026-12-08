@@ -50,6 +50,7 @@ function useMossLayout() {
 const adding = ref(false)
 
 // ---- 模型 ----
+const unetOptions = computed(() => opts.value?.unets ?? [])
 /** 文字編碼器的數量：1 → CLIPLoader、2 → DualCLIPLoader、3 → TripleCLIPLoader */
 const clipCount = computed({
   get: () => Math.max(1, p.value.clips.length),
@@ -81,6 +82,7 @@ function toggleClip(l: ComfyLora) {
 const prefixPreview = computed(() => promptPrefix(p.value))
 
 // ---- 尺寸與取樣 ----
+const samplerOptions = computed(() => opts.value?.samplers ?? [])
 const SIZES: [number, number, string][] = [
   [1024, 1024, '1:1'], [832, 1216, '2:3'], [1216, 832, '3:2'], [1024, 1536, '2:3 大'], [1536, 1024, '3:2 大'], [768, 1344, '9:16'], [1344, 768, '16:9'],
 ]
@@ -193,7 +195,17 @@ async function check() {
 
       <template v-else-if="p.mode === 'unet' || moss">
         <div class="grid2">
-          <label>UNet 模型 <input v-model="p.unet" list="comfy-unet" :placeholder="moss ? '例如 moss_image_base_int8_convrot.safetensors' : ''" /></label>
+          <label>UNet 模型
+            <select v-model="p.unet" name="unet" :disabled="!unetOptions.length">
+              <option v-if="!p.unet" value="" disabled>
+                {{ unetOptions.length ? '選擇 UNet 模型' : opts ? '伺服器沒有回傳 UNet 模型' : '請先讀取 ComfyUI 清單' }}
+              </option>
+              <option v-else-if="!unetOptions.includes(p.unet)" :value="p.unet" disabled>
+                {{ p.unet }}{{ opts ? '（不在清單中）' : '' }}
+              </option>
+              <option v-for="name in unetOptions" :key="name" :value="name">{{ name }}</option>
+            </select>
+          </label>
           <label>權重精度 <input v-model="p.weightDtype" list="comfy-dtype" /></label>
         </div>
         <label v-if="!moss">文字編碼器數量
@@ -261,7 +273,14 @@ async function check() {
       <div class="grid">
         <label>步數 <input v-model.number="p.steps" type="number" min="1" max="200" /></label>
         <label>CFG <input v-model.number="p.cfg" type="number" min="0" max="30" step="0.5" /></label>
-        <label>取樣器 <input v-model="p.sampler" list="comfy-sampler" /></label>
+        <label>取樣器
+          <select v-model="p.sampler" name="sampler" :disabled="!samplerOptions.length">
+            <option v-if="!samplerOptions.includes(p.sampler)" :value="p.sampler" disabled>
+              {{ p.sampler }}{{ opts ? '（不在清單中）' : '' }}
+            </option>
+            <option v-for="name in samplerOptions" :key="name" :value="name">{{ name }}</option>
+          </select>
+        </label>
         <label>排程器 <input v-model="p.scheduler" list="comfy-scheduler" /></label>
         <label v-if="moss"><span>shift <Hint text="ModelSamplingAuraFlow；0 是不加（用 8 步蒸餾 LoRA 時通常不加）。" /></span><input v-model.number="p.shift" type="number" min="0" max="20" step="0.5" /></label>
       </div>
@@ -307,13 +326,11 @@ async function check() {
     </ul>
 
     <datalist id="comfy-ckpt"><option v-for="x in opts?.checkpoints ?? []" :key="x" :value="x" /></datalist>
-    <datalist id="comfy-unet"><option v-for="x in opts?.unets ?? []" :key="x" :value="x" /></datalist>
     <datalist id="comfy-dtype"><option v-for="x in opts?.weightDtypes ?? ['default']" :key="x" :value="x" /></datalist>
     <datalist id="comfy-clip"><option v-for="x in opts?.clips ?? []" :key="x" :value="x" /></datalist>
     <datalist id="comfy-cliptype"><option v-for="x in clipTypes" :key="x" :value="x" /></datalist>
     <datalist id="comfy-vae"><option v-for="x in opts?.vaes ?? []" :key="x" :value="x" /></datalist>
     <datalist id="comfy-lora"><option v-for="x in opts?.loras ?? []" :key="x" :value="x" /></datalist>
-    <datalist id="comfy-sampler"><option v-for="x in opts?.samplers ?? []" :key="x" :value="x" /></datalist>
     <datalist id="comfy-scheduler"><option v-for="x in opts?.schedulers ?? []" :key="x" :value="x" /></datalist>
     <datalist id="comfy-upscale"><option v-for="x in opts?.upscaleMethods ?? []" :key="x" :value="x" /></datalist>
   </fieldset>

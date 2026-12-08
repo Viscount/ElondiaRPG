@@ -95,6 +95,7 @@ import { applyRegex, type RegexScope } from '@/narrator/regex'
 import { providerInfo, type ProviderId, type TokenUsage } from '@/narrator/providerInfo'
 import type { ContentMods } from '@/engine/mods'
 import { useContent, VANILLA, VANILLA_NAME, type WorldRef } from './content'
+import { portraitArchiveCount } from './portraitLibrary'
 import { usePortraits } from './portraits'
 import { usePrompts } from './prompts'
 import { useScenes } from './scenes'
@@ -195,6 +196,7 @@ export interface ImportPreview {
   /** 遊戲中匯入、世界不同：不能匯入的原因 */
   blocked?: string
   portraits: number
+  hasPortraitLibrary: boolean
 }
 
 /** 自訂內容的項目數 */
@@ -1078,9 +1080,9 @@ export const useGame = defineStore('game', () => {
     } else if (data.content) data.content = withoutIcons(data.content)
     if (world && world.id !== VANILLA) data.state.world = { id: world.id, name: content.worlds.find((x) => x.id === world.id)?.name ?? world.name }
     delete data.portraits
+    delete data.portraitLibrary
     if (opts.portraits) {
-      const portraits = await usePortraits().exportFor(data.state.seed)
-      if (Object.keys(portraits).length) data.portraits = portraits
+      Object.assign(data, await usePortraits().exportFor(data.state.seed))
     }
     return { name: saveFileName(slotMeta('', '', 'manual', data)), text: JSON.stringify(data, null, 2) }
   }
@@ -1104,7 +1106,8 @@ export const useGame = defineStore('game', () => {
       ...(data.state.world ? { world: data.state.world } : {}),
       ...(plan.created ? { newWorld: plan.created } : {}),
       ...(blocked ? { blocked } : {}),
-      portraits: Object.keys(data.portraits ?? {}).length,
+      portraits: portraitArchiveCount(data),
+      hasPortraitLibrary: Object.keys(data.portraitLibrary ?? {}).length > 0,
     }
   }
 
@@ -1118,8 +1121,9 @@ export const useGame = defineStore('game', () => {
       const data = parseSaveFile(text)
       const blocked = importBlocked(data)
       if (blocked) throw new Error(blocked)
-      const portraits = data.portraits
+      const { portraits, portraitLibrary } = data
       delete data.portraits
+      delete data.portraitLibrary
       const notes: string[] = []
       if (!state.value) {
         const plan = useContent().worldForImport(data.state.world, data.content)
@@ -1131,9 +1135,13 @@ export const useGame = defineStore('game', () => {
       const meta = slotMeta(`m-${Date.now().toString(36)}`, fileName.replace(/\.json$/i, ''), 'manual', data)
       await slotStore().put(meta, data)
       // 先有存檔欄位再還原圖片，清理孤兒圖片時才不會被刪掉
-      if (opts.portraits && portraits) {
-        const n = await usePortraits().importFor(data.state.seed, portraits)
-        if (n) notes.push(`還原 ${n} 張形象圖`)
+      if (opts.portraits && (portraits || portraitLibrary)) {
+        try {
+          const n = await usePortraits().importFor(data.state.seed, { portraits, portraitLibrary })
+          if (n) notes.push(`還原 ${n} 張形象圖`)
+        } catch (e) {
+          notes.push(`形象圖還原失敗（${e instanceof Error ? e.message : String(e)}）`)
+        }
       }
       await refreshSlots()
       flash(`📥 已匯入${notes.length ? `（${notes.join('，')}）` : ''}，可以在存檔列表讀取`)

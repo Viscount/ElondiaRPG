@@ -1843,7 +1843,7 @@ function weaponAttack(combat: CombatState, rng: Rng, actor: Combatant, target: C
     rolls.push(...onHitExtras(actor, target, rng, effects))
     dealDamage(combat, rng, actor, target, rolls, effects, { crit: r.lucky })
   }
-  push(combat, { actor: actor.id, action, target: target.id, roll: r.roll, result: r.result, effects })
+  push(combat, { actor: actor.id, action, combatAction: { type: 'attack' }, target: target.id, roll: r.roll, result: r.result, effects })
   fireReleases(combat, rng)
 }
 
@@ -1952,6 +1952,7 @@ function implantBrood(actor: Combatant, a: AbilityDef, target: Combatant, effect
 }
 
 function useAbility(combat: CombatState, rng: Rng, actor: Combatant, base: AbilityDef, targetId?: string, wantedCircle?: number) {
+  const firstEntry = combat.timeline.length
   // 支付代價（升環不多花行動點）
   actor.ap -= abilityApCost(base)
   let a = base
@@ -1993,6 +1994,7 @@ function useAbility(combat: CombatState, rng: Rng, actor: Combatant, base: Abili
   let dealt = 0
   // 給全隊、全體敵人、自己的狀態：整次施放只套一次（不是每個目標各套一次）
   const appliedOnce = new Set<string>()
+  const firstTargetEntry = combat.timeline.length
 
   for (const target of targets) {
     for (let h = 0; h < (a.hits ?? 1); h++) {
@@ -2046,6 +2048,7 @@ function useAbility(combat: CombatState, rng: Rng, actor: Combatant, base: Abili
     }
   }
 
+  const leadIn = combat.timeline.length > firstTargetEntry ? firstTargetEntry - firstEntry : 0
   // 引爆之後脫力：立刻結束回合（act 與 enemyTurn 看到暈眩類就停），下一回合不能行動
   if (a.burst) {
     // 獻祭的契紋：一次引爆只放一次（不管打到幾個目標）
@@ -2076,6 +2079,8 @@ function useAbility(combat: CombatState, rng: Rng, actor: Combatant, base: Abili
     push(combat, { actor: actor.id, action: `${a.name}・行動點 +${gain}`, result: 'none' })
   }
   fireReleases(combat, rng)
+  const opening = combat.timeline[firstEntry]
+  if (opening) opening.combatAction = { type: 'ability', abilityId: base.id, ...(leadIn ? { leadIn } : {}) }
 }
 
 function resolveAuto(combat: CombatState, rng: Rng, actor: Combatant, a: AbilityDef, target: Combatant, effects: Effect[], spent = 0) {
@@ -2640,6 +2645,7 @@ export function finishCombat(state: GameState): Report {
   const resultName = { victory: '勝利', defeat: '戰敗', fled: '撤退', ongoing: '' }[combat.status]
   const end = addHours(combat.startTime, (combat.round * COMBAT_MINUTES_PER_ROUND) / 60 + (rescued ? nc.rescue_hours : 0))
   const scene = combat.scene ?? loc.name
+  const timeline = combat.timeline.map(({ combatAction: _action, ...entry }) => entry)
 
   const report: Report = {
     schema_version: '0.1',
@@ -2650,7 +2656,7 @@ export function finishCombat(state: GameState): Report {
     party,
     others,
     ...(quest ? { quest } : {}),
-    timeline: alive.size ? downNotDead(combat.timeline, alive) : combat.timeline,
+    timeline: alive.size ? downNotDead(timeline, alive) : timeline,
     outcome: {
       result: combat.status,
       summary: `在${scene}與${foes.map((f) => f.name).join('、')}交戰，${resultName}（${combat.round} 回合）。${fates.map((x) => x.rescue

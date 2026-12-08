@@ -10,7 +10,7 @@ import GameIcon from './ui/GameIcon.vue'
 // 想看或改提示詞、調強度、塗遮罩時按「進階」打開工作台（PortraitStudio）。large 時按鈕排在圖片下面
 const PortraitStudio = defineAsyncComponent(() => import('./PortraitStudio.vue'))
 /** large：固定 260px 寬；fill：和 large 一樣的版面，寬度跟著外框（人際關係的人物詳情，圖佔左半邊）；small：小縮圖 */
-const props = withDefaults(defineProps<{ id: string; size?: 'large' | 'small' | 'fill' }>(), { size: 'large' })
+const props = withDefaults(defineProps<{ id: string; size?: 'large' | 'small' | 'fill'; readonly?: boolean }>(), { size: 'large' })
 const game = useGame()
 const image = useImageSettings()
 const portraits = usePortraits()
@@ -29,7 +29,7 @@ const fileInput = ref<HTMLInputElement | null>(null)
 
 async function loadAll(k: string) {
   await portraits.load(k)
-  if (large.value) await portraits.loadVersions(k).catch(() => undefined)
+  if (large.value && !props.readonly) await portraits.loadVersions(k).catch(() => undefined)
 }
 onMounted(() => void loadAll(key.value))
 watch(key, (k) => void loadAll(k))
@@ -89,15 +89,15 @@ const name = computed(() => portraitSubject(s.value, props.id)?.name ?? '')
   <div class="portrait" :class="[large ? 'large' : 'small', { fill: size === 'fill' }]">
     <div class="top">
       <div class="left">
-        <button v-if="url" class="frame" title="點一下放大" @click="zoom = true"><img :src="url" alt="形象圖" /></button>
+        <button v-if="url" class="frame" title="點一下放大" @click="zoom = true"><img :src="url" :alt="readonly ? '主要形象' : '形象圖'" /></button>
         <div v-else class="frame empty"><GameIcon :name="job && job.stage !== 'error' ? 'hourglass' : 'image'" :size="28" /></div>
-        <div v-if="large && versions.length > 1 && index >= 0" class="nav small" title="生成過的各版：換成目前的形象圖">
+        <div v-if="!readonly && large && versions.length > 1 && index >= 0" class="nav small" title="生成過的各版：換成目前的形象圖">
           <button class="ghost small" :disabled="index <= 0 || !!job" aria-label="上一版" @click="step(-1)"><GameIcon name="right" :size="12" class="flip" /></button>
           <span>{{ index + 1 }} / {{ versions.length }}</span>
           <button class="ghost small" :disabled="index >= versions.length - 1 || !!job" aria-label="下一版" @click="step(1)"><GameIcon name="right" :size="12" /></button>
         </div>
       </div>
-      <div class="side">
+      <div v-if="!readonly" class="side">
         <div v-if="job && job.stage !== 'error'" class="small">
           {{ STAGE[job.stage] }}
           <button class="small" @click="portraits.cancel(key)">取消</button>

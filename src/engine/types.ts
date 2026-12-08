@@ -79,12 +79,19 @@ export interface TimelineRoll {
   dc_name?: string
 }
 
+/** 第一筆結算紀錄上的行動識別，供進行中戰鬥的演出使用。 */
+export type CombatTimelineAction =
+  | { type: 'attack' }
+  /** 到第一筆目標結算之前的準備紀錄筆數。 */
+  | { type: 'ability'; abilityId: string; leadIn?: number }
+
 export interface TimelineEntry {
   seq: number
   round?: number
   time?: GameTime
   actor: string
   action: string
+  combatAction?: CombatTimelineAction
   target?: string
   /** save：value 是目標的豁免、dc 是施放者的豁免難度（其他時候 value 是行動者的骰值） */
   roll?: TimelineRoll
