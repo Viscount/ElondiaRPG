@@ -299,6 +299,12 @@ ul.plain > li:last-child { border-bottom: none; }
 .fx-float.big { font-size: 1.8rem; }
 .fx-float.slide { font-size: 0.95rem; font-weight: 700; }
 .fx-pixel { position: fixed; display: block; image-rendering: pixelated; box-shadow: 1px 1px 0 #0008; }
+.fx-impact-sprite {
+  position: fixed;
+  transform: translateX(-50%);
+  background-repeat: no-repeat;
+  z-index: -1;
+}
 /* 慾望：像素愛心（飄字前面、粒子）、卡片上的粉色光暈、高潮時圍著卡片的呼吸燈 */
 .fx-float .fx-heart { display: inline-block; vertical-align: -0.1em; margin-right: 4px; filter: drop-shadow(2px 0 0 #000) drop-shadow(-2px 0 0 #000) drop-shadow(0 2px 0 #000) drop-shadow(0 -2px 0 #000) drop-shadow(0 0 6px #ff7ab8); }
 .fx-heart-particle { position: fixed; display: block; line-height: 0; }

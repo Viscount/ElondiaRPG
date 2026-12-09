@@ -9,7 +9,7 @@ import { luckyThreshold } from '@/engine/character'
 import { abilities, abilityDef, combatRules, damageTypeName, lewdRules, describeStatus, locationById, monsterTraits, statusDef, type AbilityDef } from '@/engine/data'
 import { upcastText } from '@/engine/upcast'
 import { describeCombatLine } from '@/narrator/describe'
-import { banner, climaxBreath, fxFull, fxOn, type BannerKind, flash, floatText, lustHit, screenFlash, screenShake, shake, shatter } from '@/fx/fx'
+import { banner, climaxBreath, fxFull, fxOn, type BannerKind, flash, floatText, lustHit, playDamageImpact, preloadDamageImpacts, screenFlash, screenShake, shake, shatter } from '@/fx/fx'
 import { BUFF_COLOR, CRIT_COLOR, DEBUFF_COLOR, HEAL_COLOR, LUST_COLOR, MISS_COLOR, PHYSICAL_COLOR, cuesFor, unplayedHpDelta, unplayedLustDelta } from '@/fx/combatFx'
 import type { TimelineEntry } from '@/engine/types'
 import { useGame } from '@/stores/game'
@@ -467,6 +467,7 @@ function pump() {
 }
 
 watch([advanced, () => settings.effectsLevel()], ([on, level], [wasAdvanced]) => {
+  if (level === 'full') preloadDamageImpacts()
   if (!on && !wasAdvanced) return
   if (!on || level === 'off') clearCutIn()
   if (level === 'off' && timer) { clearTimeout(timer); timer = null }
@@ -503,7 +504,10 @@ function play(t: TimelineEntry) {
         const el = effectAnchor(cue.target)
         const show = () => {
           floatText(el, cue.amount > 0 ? `-${cue.amount}` : '0', { color: cue.amount > 0 ? cue.color : MISS_COLOR, big: cue.crit })
-          if (cue.amount > 0) shake(el, cue.crit ? 2 : 1)
+          if (cue.amount > 0) {
+            shake(el, cue.crit ? 2 : 1)
+            playDamageImpact(el, cue.damageTypeId, cue.crit, sideOf(t.actor) === 'enemy')
+          }
           flash(el, cue.area || cue.color !== PHYSICAL_COLOR ? cue.color : '#ff5a4a', cue.crit)
         }
         if (cue.climax && climaxWait.has(cue.target)) {
@@ -522,7 +526,7 @@ function play(t: TimelineEntry) {
         break
       }
       case 'lust': {
-        // 增加：粉色閃光、像素愛心的飄字與粉色粒子；消退：愛心飄字從側邊滑過
+        // 增加時播放魅惑動畫，消退時愛心飄字從側邊滑過。
         const el = effectAnchor(cue.target)
         if (cue.amount > 0) lustHit(el, cue.amount, t.result === 'critical')
         else floatText(el, `${cue.amount}`, { color: LUST_COLOR, slide: true, heart: true })
@@ -593,6 +597,7 @@ watch(() => combat.value.timeline.length, (n) => {
 })
 watch(() => combat.value.status, () => pump())
 onMounted(() => {
+  preloadDamageImpacts()
   // 剛開戰（不是讀檔回來）：開場橫幅；有以 BOSS 出場或層主時改紅色並震一下
   if (combat.value.timeline.length === 0 && combat.value.status === 'ongoing') {
     const boss = foes.value.some((c) => c.headliner || c.boss)
@@ -945,7 +950,7 @@ onMounted(() => { if (advanced.value && actor.value) revealFighter(actor.value.i
             @click="stageClick(unit)"
           >
             <span class="stage-unit-art"><CombatPortrait :fighter="unit" :illustration="injuredPortrait(unit, shownHp(unit))" /></span>
-            <span class="stage-ring" aria-hidden="true" />
+            <span class="stage-ring" data-impact-ground aria-hidden="true" />
             <span class="stage-unit-name" :title="unit.name">
               <span class="stage-unit-label">{{ unit.name }}</span>
               <span class="tag stage-unit-level">Lv.{{ unit.level }}</span>

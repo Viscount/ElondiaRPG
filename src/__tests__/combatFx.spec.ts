@@ -5,7 +5,7 @@ import type { TimelineEntry } from '@/engine/types'
 const entry = (x: Partial<TimelineEntry>): TimelineEntry => ({ seq: 1, actor: 'a', action: '攻擊', result: 'success', ...x })
 
 describe('戰鬥特效', () => {
-  it('傷害依類型上色，同一個目標的多段傷害合成一個數字', () => {
+  it('同一個目標的傷害用最高一段選擇飄字顏色與命中特效', () => {
     const cues = cuesFor(entry({
       target: 'e1',
       effects: [
@@ -13,8 +13,21 @@ describe('戰鬥特效', () => {
         { type: 'damage', target: 'e1', amount: 5, element: '火焰' },
       ],
     }))
-    expect(cues).toEqual([{ kind: 'damage', target: 'e1', amount: 8, color: elementColor('火焰'), crit: false, area: false }])
+    expect(cues).toEqual([{ kind: 'damage', target: 'e1', amount: 8, color: elementColor('火焰'), damageTypeId: 'fire', crit: false, area: false }])
     expect(elementColor('斬擊')).toBe(PHYSICAL_COLOR)
+  })
+
+  it('鈍擊、穿刺與斬擊共用飄字顏色，各自保留特效類型', () => {
+    const cues = cuesFor(entry({ effects: [
+      { type: 'damage', target: 'e1', amount: 4, element: '鈍擊' },
+      { type: 'damage', target: 'e2', amount: 4, element: '穿刺' },
+      { type: 'damage', target: 'e3', amount: 4, element: '斬擊' },
+    ] }))
+    expect(cues).toMatchObject([
+      { color: PHYSICAL_COLOR, damageTypeId: 'bludgeoning' },
+      { color: PHYSICAL_COLOR, damageTypeId: 'piercing' },
+      { color: PHYSICAL_COLOR, damageTypeId: 'slashing' },
+    ])
   })
 
   it('範圍攻擊：每個目標各自一個數字，標成範圍', () => {

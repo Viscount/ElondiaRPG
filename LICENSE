@@ -27,5 +27,6 @@ Third-party assets bundled with the game keep their own licenses:
 - Noto Serif TC, Noto Serif SC (Google) and LXGW WenKai TC (LXGW): SIL Open Font License 1.1,
   bundled through the @fontsource packages.
 - Pixelarticons (Gerrit Halfmann): MIT License.
+- Combat visual effects (vinish.dev): Creative Commons Attribution 4.0 International.
 
 See data/credits.json (shown in the game under "素材授權與致謝") for details.

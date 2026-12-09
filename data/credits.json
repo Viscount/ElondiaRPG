@@ -17,6 +17,25 @@
       ]
     },
     {
+      "title": "戰鬥特效",
+      "items": [
+        { "name": "Fire Burst", "author": "vinish.dev", "license": "CC BY 4.0", "licenseUrl": "https://creativecommons.org/licenses/by/4.0/", "url": "https://vinish.dev/free-vfx/fire-and-flames", "use": "火焰受擊動畫", "note": "圖集轉為無損 WebP，並調整播放速度。" },
+        { "name": "Punch Impact", "author": "vinish.dev", "license": "CC BY 4.0", "licenseUrl": "https://creativecommons.org/licenses/by/4.0/", "url": "https://vinish.dev/free-vfx/hit-flashes-and-impacts", "use": "鈍擊受擊動畫", "note": "圖集轉為無損 WebP，並調整播放速度。" },
+        { "name": "Sword Slash Arc", "author": "vinish.dev", "license": "CC BY 4.0", "licenseUrl": "https://creativecommons.org/licenses/by/4.0/", "url": "https://vinish.dev/free-vfx/sword-slashes-and-trails", "use": "斬擊受擊動畫", "note": "圖集轉為無損 WebP，調整播放速度，並依攻擊方鏡像。" },
+        { "name": "Thrust Stab Streak", "author": "vinish.dev", "license": "CC BY 4.0", "licenseUrl": "https://creativecommons.org/licenses/by/4.0/", "url": "https://vinish.dev/free-vfx/sword-slashes-and-trails", "use": "穿刺受擊動畫", "note": "圖集轉為無損 WebP，調整播放速度，並依攻擊方鏡像。" },
+        { "name": "Freeze Nova", "author": "vinish.dev", "license": "CC BY 4.0", "licenseUrl": "https://creativecommons.org/licenses/by/4.0/", "url": "https://vinish.dev/free-vfx/ice-and-frost", "use": "寒冰受擊動畫", "note": "圖集轉為無損 WebP，並調整播放速度。" },
+        { "name": "Sky Strike with Ground Impact", "author": "vinish.dev", "license": "CC BY 4.0", "licenseUrl": "https://creativecommons.org/licenses/by/4.0/", "url": "https://vinish.dev/free-vfx/lightning-and-electricity", "use": "閃電受擊動畫", "note": "圖集轉為無損 WebP，並調整播放速度。" },
+        { "name": "Energy Hit Splash", "author": "vinish.dev", "license": "CC BY 4.0", "licenseUrl": "https://creativecommons.org/licenses/by/4.0/", "url": "https://vinish.dev/free-vfx/hit-flashes-and-impacts", "use": "雷鳴受擊動畫", "note": "圖集轉為無損 WebP，並調整播放速度。" },
+        { "name": "Acid Splash", "author": "vinish.dev", "license": "CC BY 4.0", "licenseUrl": "https://creativecommons.org/licenses/by/4.0/", "url": "https://vinish.dev/free-vfx/poison-and-gas-clouds", "use": "酸蝕受擊動畫", "note": "圖集轉為無損 WebP，並調整播放速度。" },
+        { "name": "Poison Cloud Loop", "author": "vinish.dev", "license": "CC BY 4.0", "licenseUrl": "https://creativecommons.org/licenses/by/4.0/", "url": "https://vinish.dev/free-vfx/poison-and-gas-clouds", "use": "毒素受擊動畫", "note": "圖集轉為無損 WebP，調整播放速度，並改為淡入淡出的單次播放。" },
+        { "name": "God Rays Loop", "author": "vinish.dev", "license": "CC BY 4.0", "licenseUrl": "https://creativecommons.org/licenses/by/4.0/", "url": "https://vinish.dev/free-vfx/nature-and-ambient", "use": "神聖受擊動畫", "note": "圖集轉為無損 WebP，調整播放速度，並改為淡入淡出的單次播放。" },
+        { "name": "Shadow Step", "author": "vinish.dev", "license": "CC BY 4.0", "licenseUrl": "https://creativecommons.org/licenses/by/4.0/", "url": "https://vinish.dev/free-vfx/dark-and-shadow", "use": "暗影受擊動畫", "note": "圖集轉為無損 WebP，並調整播放速度。" },
+        { "name": "Magic Hit", "author": "vinish.dev", "license": "CC BY 4.0", "licenseUrl": "https://creativecommons.org/licenses/by/4.0/", "url": "https://vinish.dev/free-vfx/hit-flashes-and-impacts", "use": "奧術受擊動畫", "note": "圖集轉為無損 WebP，並調整播放速度。" },
+        { "name": "Magic Sparkle Burst", "author": "vinish.dev", "license": "CC BY 4.0", "licenseUrl": "https://creativecommons.org/licenses/by/4.0/", "url": "https://vinish.dev/free-vfx/magic-and-spells", "use": "心靈受擊動畫", "note": "圖集轉為無損 WebP，並調整播放速度。" },
+        { "name": "Charmed Hearts Loop", "author": "vinish.dev", "license": "CC BY 4.0", "licenseUrl": "https://creativecommons.org/licenses/by/4.0/", "url": "https://vinish.dev/free-vfx/status-effects", "use": "魅惑受擊動畫", "note": "圖集轉為無損 WebP，調整播放速度，並改為淡入淡出的單次播放。" }
+      ]
+    },
+    {
       "title": "字型",
       "items": [
         { "name": "Noto Serif TC", "author": "Google", "license": "OFL 1.1", "url": "https://fonts.google.com/noto/specimen/Noto+Serif+TC", "use": "內文與標題", "note": "隨遊戲打包（Fontsource 的切片版本）" },

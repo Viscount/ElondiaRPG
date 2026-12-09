@@ -3,6 +3,20 @@
 // 所有特效都畫在一層蓋住整個視窗、不吃滑鼠的 div 上，不擋操作；設定「關閉」時全部不播。
 
 import { useSettings, type FxLevel } from '@/stores/settings'
+import acidSplashAtlas from '@/assets/combat/vinish-acid-splash.webp'
+import charmedHeartsAtlas from '@/assets/combat/vinish-charmed-hearts-loop.webp'
+import energyHitAtlas from '@/assets/combat/vinish-energy-hit.webp'
+import fireBurstAtlas from '@/assets/combat/vinish-fire-burst.webp'
+import freezeNovaAtlas from '@/assets/combat/vinish-freeze-nova.webp'
+import godRaysAtlas from '@/assets/combat/vinish-god-rays-loop.webp'
+import magicHitAtlas from '@/assets/combat/vinish-magic-hit.webp'
+import magicSparkleAtlas from '@/assets/combat/vinish-magic-sparkle-burst.webp'
+import poisonCloudAtlas from '@/assets/combat/vinish-poison-cloud-loop.webp'
+import punchImpactAtlas from '@/assets/combat/vinish-punch-impact.webp'
+import shadowStepAtlas from '@/assets/combat/vinish-shadow-step.webp'
+import skyStrikeAtlas from '@/assets/combat/vinish-sky-strike-impact.webp'
+import swordSlashAtlas from '@/assets/combat/vinish-sword-slash-arc.webp'
+import thrustStabAtlas from '@/assets/combat/vinish-thrust-stab.webp'
 
 function level(): FxLevel {
   try {
@@ -139,6 +153,84 @@ function pixel(x: number, y: number, color: string, size: number): HTMLElement {
   p.style.width = p.style.height = `${size}px`
   p.style.background = color
   return p
+}
+
+function atlasFrames(columns: number, rows: number): Keyframe[] {
+  const count = columns * rows
+  return Array.from({ length: count + 1 }, (_, frame) => {
+    const index = Math.min(frame, count - 1)
+    const x = (index % columns) * 100 / Math.max(1, columns - 1)
+    const y = Math.floor(index / columns) * 100 / Math.max(1, rows - 1)
+    return { backgroundPosition: `${x}% ${y}%`, offset: frame / count, easing: 'step-end' }
+  })
+}
+
+interface DamageImpact {
+  atlas: string
+  grid: string
+  frames: Keyframe[]
+  duration: number
+  pivotY: number
+  pivotX?: number
+  directional?: boolean
+  atFeet?: boolean
+  scale?: number
+}
+
+const vinishAtlas = { grid: '800% 800%', frames: atlasFrames(8, 8) }
+// 循環圖集作為受擊動畫時只播一輪，並從透明開始與結束。
+function fadingImpactFrames(opacity = 1): Keyframe[] {
+  return vinishAtlas.frames.map((frame, index, frames) => ({
+    ...frame,
+    opacity: opacity * Math.min(1, index / 8, (frames.length - 1 - index) / 24),
+  }))
+}
+
+const fadingVinishAtlas = { ...vinishAtlas, frames: fadingImpactFrames() }
+const damageImpacts = new Map<string, DamageImpact>([
+  ['fire', { ...vinishAtlas, atlas: fireBurstAtlas, duration: 800, pivotY: 0.86 }],
+  ['bludgeoning', { ...vinishAtlas, atlas: punchImpactAtlas, duration: 560, pivotY: 0.5 }],
+  ['slashing', { ...vinishAtlas, atlas: swordSlashAtlas, duration: 540, pivotX: 0.6, pivotY: 0.43, directional: true }],
+  ['piercing', { ...vinishAtlas, atlas: thrustStabAtlas, duration: 480, pivotX: 0.8, pivotY: 0.5, directional: true }],
+  ['cold', { ...vinishAtlas, atlas: freezeNovaAtlas, duration: 720, pivotY: 0.5 }],
+  ['lightning', { ...vinishAtlas, atlas: skyStrikeAtlas, duration: 760, pivotY: 0.82, atFeet: true, scale: 1.3 }],
+  ['thunder', { ...vinishAtlas, atlas: energyHitAtlas, duration: 540, pivotY: 0.5, scale: 1.25 }],
+  ['acid', { ...vinishAtlas, atlas: acidSplashAtlas, duration: 610, pivotY: 0.55, scale: 1.14 }],
+  ['poison', { ...vinishAtlas, atlas: poisonCloudAtlas, frames: fadingImpactFrames(0.82), duration: 900, pivotY: 0.5, scale: 1.26 }],
+  ['radiant', { ...fadingVinishAtlas, atlas: godRaysAtlas, duration: 880, pivotY: 0.63, scale: 1.42 }],
+  ['necrotic', { ...vinishAtlas, atlas: shadowStepAtlas, duration: 720, pivotY: 0.5, scale: 1.22 }],
+  ['force', { ...vinishAtlas, atlas: magicHitAtlas, duration: 600, pivotY: 0.5, scale: 1.12 }],
+  ['psychic', { ...vinishAtlas, atlas: magicSparkleAtlas, duration: 640, pivotY: 0.5, scale: 1.38 }],
+  ['lust', { ...fadingVinishAtlas, atlas: charmedHeartsAtlas, duration: 900, pivotY: 0.34, scale: 1.34 }],
+])
+
+export function preloadDamageImpacts(): void {
+  if (!fxFull()) return
+  for (const { atlas } of damageImpacts.values()) new Image().src = atlas
+}
+
+/** 在受擊目標上播放對應傷害屬性的完整特效。 */
+export function playDamageImpact(anchor: Element | null | undefined, damageTypeId?: string, critical = false, fromRight = false): void {
+  if (!anchor || !damageTypeId || !fxFull()) return
+  const impact = damageImpacts.get(damageTypeId)
+  if (!impact) return
+  const bounds = anchor.getBoundingClientRect()
+  const baseSize = Math.min(192, Math.max(112, Math.min(bounds.width, bounds.height) * 1.35))
+  const size = Math.round(baseSize * (impact.scale ?? 1) * (critical ? 1.15 : 1))
+  const ground = impact.atFeet ? anchor.querySelector('[data-impact-ground]')?.getBoundingClientRect() : undefined
+  const hitY = ground ? ground.top + ground.height / 2 : bounds.top + bounds.height * (impact.atFeet ? 0.84 : 0.55)
+  const mirrored = fromRight && impact.directional
+  const pivotX = impact.pivotX ?? 0.5
+  const centerOffset = (mirrored ? pivotX - 0.5 : 0.5 - pivotX) * size
+  const sprite = document.createElement('div')
+  sprite.className = 'fx-impact-sprite'
+  sprite.style.backgroundImage = `url(${impact.atlas})`
+  sprite.style.backgroundSize = impact.grid
+  sprite.style.width = sprite.style.height = `${size}px`
+  sprite.style.left = `${bounds.left + bounds.width / 2 + centerOffset}px`
+  sprite.style.top = `${hitY - size * impact.pivotY}px`
+  if (mirrored) sprite.style.transform = 'translateX(-50%) scaleX(-1)'
+  spawn(sprite, impact.frames, { duration: impact.duration })
 }
 
 /** 敵人死亡：卡片碎成像素往下散落 */
@@ -342,47 +434,12 @@ export function pinkFlash(el: Element | null | undefined, strong = false): void 
   spawn(g, [{ opacity: 0 }, { opacity: strong ? 0.9 : 0.65, offset: 0.2 }, { opacity: 0 }], { duration: strong ? 620 : 460, easing: 'ease-out' })
 }
 
-/** 粉色粒子：從卡片中間往上、往外迸開的像素與小愛心 */
-export function heartBurst(el: Element | null | undefined, count = 14): void {
-  if (!el || !fxFull()) return
-  const r = el.getBoundingClientRect()
-  const x = r.left + r.width / 2
-  const y = r.top + r.height / 2
-  for (let i = 0; i < count; i++) {
-    const a = -Math.PI / 2 + ((i / count) - 0.5) * Math.PI * 1.6
-    const d = 26 + (i % 4) * 12
-    const dx = Math.cos(a) * d
-    const dy = Math.sin(a) * d - 10
-    const color = LUST_PINK[i % LUST_PINK.length]!
-    // 三顆裡有一顆是小愛心，其他是像素
-    const node: HTMLElement | SVGSVGElement = i % 3 === 0 ? pixelHeart(color, 9 + (i % 2) * 3) : pixel(x, y, color, 3 + (i % 3))
-    if (i % 3 === 0) {
-      const wrap = document.createElement('i')
-      wrap.className = 'fx-heart-particle'
-      wrap.style.left = `${x}px`
-      wrap.style.top = `${y}px`
-      wrap.appendChild(node)
-      spawn(wrap, [
-        { transform: 'translate(-50%, -50%) scale(0.6)', opacity: 0 },
-        { transform: `translate(calc(-50% + ${dx * 0.4}px), calc(-50% + ${dy * 0.4}px)) scale(1)`, opacity: 1, offset: 0.25 },
-        { transform: `translate(calc(-50% + ${dx}px), calc(-50% + ${dy - 16}px)) scale(0.9)`, opacity: 0 },
-      ], { duration: 820 + (i % 4) * 90, delay: (i % 5) * 30, easing: 'steps(12, end)' })
-    } else {
-      spawn(node as HTMLElement, [
-        { transform: 'translate(0, 0)', opacity: 1 },
-        { transform: `translate(${dx * 0.5}px, ${dy * 0.5}px)`, opacity: 1, offset: 0.35 },
-        { transform: `translate(${dx}px, ${dy + 10}px)`, opacity: 0 },
-      ], { duration: 600 + (i % 4) * 70, delay: (i % 5) * 25, easing: 'steps(10, end)' })
-    }
-  }
-}
-
-/** 慾望增加：粉色閃光 + 愛心飄字 + 粉色粒子 */
+/** 慾望增加：粉色閃光、愛心飄字與魅惑動畫。 */
 export function lustHit(el: Element | null | undefined, amount: number, big = false): void {
   if (!el) return
   floatText(el, `+${amount}`, { color: LUST_PINK[0], heart: true, big })
   pinkFlash(el, big)
-  heartBurst(el, big ? 20 : 14)
+  playDamageImpact(el, 'lust', big)
 }
 
 /** 呼吸燈的節奏：越來越急促的幾次明暗（亮度 0～1、在整段動畫裡的位置） */

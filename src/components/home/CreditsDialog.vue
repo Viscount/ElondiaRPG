@@ -19,7 +19,7 @@ const emit = defineEmits<{ close: [] }>()
             <tr>
               <td><a v-if="'url' in it && it.url" :href="it.url" target="_blank" rel="noopener">{{ it.name }}</a><template v-else>{{ it.name }}</template></td>
               <td>{{ it.author }}</td>
-              <td><span class="tag">{{ it.license }}</span></td>
+              <td><a v-if="'licenseUrl' in it && it.licenseUrl" class="tag" :href="it.licenseUrl" target="_blank" rel="noopener">{{ it.license }}</a><span v-else class="tag">{{ it.license }}</span></td>
               <td>{{ it.use }}</td>
             </tr>
             <tr v-if="'note' in it && it.note" class="note"><td colspan="4">{{ it.note }}</td></tr>

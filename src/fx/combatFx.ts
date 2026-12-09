@@ -1,7 +1,7 @@
 // 把戰鬥紀錄的一筆轉成要播的特效（純資料，畫面在 CombatView 播）。
 // 只讀紀錄裡已經有的東西：目標、傷害量、傷害類型、幸運一擊、大失敗、倒下。
 
-import { statuses } from '@/engine/data'
+import { damageTypes, statuses } from '@/engine/data'
 import type { TimelineEntry } from '@/engine/types'
 
 /** 傷害數字的顏色（依傷害類型的名稱，紀錄裡存的是名稱） */
@@ -27,13 +27,15 @@ export const DEBUFF_COLOR = '#c27cff'
 /** 慾望（魅惑）的顏色 */
 export const LUST_COLOR = '#ff7ab8'
 
+const damageTypeIds = new Map(damageTypes.types.map(({ id, name }) => [name, id]))
+
 export function elementColor(element?: string): string {
   return (element && ELEMENT_COLOR[element]) || PHYSICAL_COLOR
 }
 
 export type CombatCue =
   /** climax：這筆傷害是高潮造成的（數字等高潮的特效播完才跳） */
-  | { kind: 'damage'; target: string; amount: number; color: string; crit: boolean; area: boolean; climax?: boolean }
+  | { kind: 'damage'; target: string; amount: number; color: string; damageTypeId?: string; crit: boolean; area: boolean; climax?: boolean }
   | { kind: 'heal'; target: string; amount: number }
   | { kind: 'miss'; target: string; text: string }
   | { kind: 'fumble'; actor: string }
@@ -55,7 +57,7 @@ export function cuesFor(t: TimelineEntry): CombatCue[] {
   const hitTargets = new Set(effects.filter((e) => e.type === 'damage' && e.target).map((e) => e.target!))
   const area = hitTargets.size > 1
   const crit = t.result === 'critical'
-  // 一個目標受到好幾種傷害時合成一個數字，顏色取最大的那一種
+  // 一個目標受到好幾種傷害時合成一個數字，顏色和命中特效取最大的那一種。
   const sums = new Map<string, { amount: number; top: number; element?: string; climax?: boolean }>()
   // 高潮的目標：我方掛上高潮狀態，敵人受到「高潮・真實傷害」
   const climaxed = new Set(effects.filter((e) => e.target && ((e.type === 'status_add' && e.status === CLIMAX()) || (e.type === 'damage' && e.text?.startsWith(CLIMAX())))).map((e) => e.target!))
@@ -67,7 +69,14 @@ export function cuesFor(t: TimelineEntry): CombatCue[] {
     if ((e.amount ?? 0) > s.top) { s.top = e.amount ?? 0; s.element = e.element }
     sums.set(e.target, s)
   }
-  for (const [target, s] of sums) cues.push({ kind: 'damage', target, amount: s.amount, color: elementColor(s.element), crit, area, ...(s.climax ? { climax: true } : {}) })
+  for (const [target, s] of sums) {
+    const damageTypeId = s.element && damageTypeIds.get(s.element)
+    cues.push({
+      kind: 'damage', target, amount: s.amount, color: elementColor(s.element), crit, area,
+      ...(damageTypeId ? { damageTypeId } : {}),
+      ...(s.climax ? { climax: true } : {}),
+    })
+  }
   for (const e of effects) {
     if (e.type === 'heal' && e.target && (e.amount ?? 0) > 0) cues.push({ kind: 'heal', target: e.target, amount: e.amount! })
     if (e.type === 'lust' && e.target && e.amount) cues.push({ kind: 'lust', target: e.target, amount: e.amount })
